@@ -1,0 +1,60 @@
+name: agente
+
+on:
+  schedule:
+    - cron: "7,37 * * * *" # a cada 30 min; minutos 7 e 37 evitam o pico da hora cheia
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agente
+  cancel-in-progress: false
+
+jobs:
+  rodar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      # Perfil e preferências ficam num repositório privado (fine-grained token, só leitura de
+      # conteúdo naquele repositório). Este repositório é público: nada pessoal entra aqui.
+      - name: Buscar configuração privada
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.CONFIG_REPO }}
+          token: ${{ secrets.CONFIG_TOKEN }}
+          path: privado
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Testes
+        run: python -m unittest discover -s tests -t .
+
+      # O histórico (vistos.db) viaja entre execuções pelo cache: cada rodada salva sob uma
+      # chave nova e a próxima restaura a mais recente.
+      - name: Restaurar histórico
+        uses: actions/cache/restore@v4
+        with:
+          path: vistos.db
+          key: vistos-${{ github.run_id }}
+          restore-keys: vistos-
+
+      - name: Rodar agente
+        run: python agente.py --paginas 2 --config privado/config.json
+        env:
+          NN_COOKIE: ${{ secrets.NN_COOKIE }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+      - name: Salvar histórico
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: vistos.db
+          key: vistos-${{ github.run_id }}

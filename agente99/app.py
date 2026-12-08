@@ -1,0 +1,137 @@
+"""Orquestra uma rodada: coleta -> filtra -> avalia -> relatório -> alerta."""
+import logging
+import os
+import time
+from pathlib import Path
+
+from . import banco, ia, relatorio, sessao, telegram
+from .coleta import baixar, coletar, ids_com_filtro
+from .parser import extrair_projetos
+from .pontuacao import pontuar, sugerir_orcamento
+
+log = logging.getLogger("agente99")
+
+
+def _avaliar(pr, cfg, usar_ia):
+    perfil = cfg["perfil"]
+    pr["orcamento"] = sugerir_orcamento(pr, perfil)
+    pr["avaliacao"] = ia.avaliar(pr, perfil, cfg["ia"]["modelo"]) if usar_ia else None
+    av = pr["avaliacao"]
+    if av:
+        if av["valor"] and av["valor"] >= perfil.get("minimo", 30):
+            pr["orcamento"] = round(av["valor"], -1) or av["valor"]
+        pr["proposta"] = av["proposta"]
+    else:
+        pr["proposta"] = relatorio.proposta_modelo(pr, perfil, pr["orcamento"])
+
+
+def merece_alerta(pr, cfg, agora):
+    a = cfg["alerta"]
+    idade = pr.get("publicado_em")
+    if idade is not None and agora - idade > a["idade_max_horas"] * 3600:
+        return False
+    if pr["avaliacao"]:
+        return pr["avaliacao"]["nota"] >= a["nota_ia_minima"]
+    return pr["pontos"] >= a["pontos_minimos"]
+
+
+def rodar(cfg, args, base, parar):
+    log.info("coletando projetos...")
+    eventos = []
+    if args.arquivo:
+        projetos = {p["id"]: p for p in extrair_projetos(Path(args.arquivo).read_text(encoding="utf-8"))}
+    else:
+        projetos = coletar(cfg, args.paginas or cfg["paginas"], parar, eventos)
+    log.info("%d projetos lidos", len(projetos))
+
+    db = banco.abrir(base / "vistos.db")
+    try:
+        _avisar_cookie(db, cfg, args, eventos)
+        ignorar = _ids_a_ignorar(cfg, args, parar)
+        novos = [p for p in projetos.values() if not banco.ja_visto(db, p["id"])]
+        novos = [p for p in novos if p["id"] not in ignorar]
+        log.info("%d novos", len(novos))
+        for p in novos:
+            pontuar(p, cfg["perfil"])
+        bons = sorted((p for p in novos if p["pontos"] >= cfg["nota_minima"]),
+                      key=lambda p: p["pontos"], reverse=True)[: cfg["max_propostas"]]
+
+        usar_ia = cfg["ia"]["ativa"] and not args.sem_ia
+        limite_ia = cfg["ia"]["max_avaliacoes"]
+        for i, p in enumerate(bons):
+            _avaliar(p, cfg, usar_ia and i < limite_ia)
+        # A nota da IA reordena: ela enxerga escopo e risco, que palavra-chave não vê.
+        bons.sort(key=lambda p: (p["avaliacao"]["nota"] if p["avaliacao"] else -1, p["pontos"]), reverse=True)
+
+        if bons:
+            relatorio.gerar(bons, base / "relatorio.html")
+        enviados = _alertar(bons, cfg, args)
+        if not args.arquivo:
+            for p in novos:
+                banco.marcar(db, p, notificado=p["id"] in enviados)
+    finally:
+        db.close()
+    destino = f" -> {base / 'relatorio.html'}" if bons else " (relatório anterior mantido)"
+    log.info("%d bons candidatos, %d alertas%s", len(bons), len(enviados), destino)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return  # logs de repositório público: nada sobre o que interessa a você
+    for p in bons[:5]:
+        log.info("[%3d pts] %s (R$ %.0f)", p["pontos"], p["titulo"][:70], p["orcamento"])
+
+
+AVISO_COOKIE = ("O cookie do 99freelas (NN_COOKIE) expirou: o agente está lendo como visitante. "
+                "Gere outro com scripts/capturar_cookie.py.")
+
+
+def _avisar_cookie(db, cfg, args, eventos):
+    """Um aviso por dia, para não encher o Telegram a cada rodada."""
+    if "cookie_expirado" not in eventos or args.sem_alerta or not cfg["alerta"]["ativo"]:
+        return
+    if telegram.configurado() and banco.pode_avisar(db, "cookie_expirado", 24 * 3600):
+        telegram.avisar(AVISO_COOKIE)
+
+
+def _ids_a_ignorar(cfg, args, parar):
+    """Com sessão, ignora projetos em que você já propôs (e, se pedir, os já visualizados)."""
+    if args.arquivo or not sessao.cookie():
+        return set()
+    ids = set()
+    for chave, parametro in (("ignorar_com_proposta", "projetos-com-proposta-enviada"),
+                             ("ignorar_visualizados", "projetos-visualizados")):
+        if cfg[chave]:
+            achados = ids_com_filtro(cfg, parametro, parar)
+            log.info("%d projetos ignorados por %s", len(achados), parametro)
+            ids |= achados
+    return ids
+
+
+def _alertar(bons, cfg, args):
+    if not cfg["alerta"]["ativo"] or args.arquivo or args.sem_alerta:
+        return set()
+    if not telegram.configurado():
+        if any(merece_alerta(p, cfg, time.time()) for p in bons):
+            log.warning("há projetos para alertar, mas TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID não estão definidos")
+        return set()
+    agora, enviados = time.time(), set()
+    for p in bons:
+        if len(enviados) >= cfg["alerta"]["max_por_rodada"]:
+            break
+        if merece_alerta(p, cfg, agora) and telegram.enviar(p):
+            enviados.add(p["id"])
+    return enviados
+
+
+def verificar_sessao(cfg, parar):
+    """Uma única requisição para saber se o cookie funciona. Código de saída: 0 ok, 1 falhou."""
+    if not sessao.cookie():
+        log.error("NN_COOKIE não definido (ou inválido)")
+        return 1
+    url = cfg["url_listagem"].format(termo="", pagina=1)
+    pagina = baixar(url, parar)
+    if not sessao.logado(pagina):
+        log.error("o site respondeu como visitante: cookie inválido ou expirado")
+        return 1
+    log.info("logado como freelancer")
+    for rotulo in sessao.filtros_de_freelancer(pagina):
+        log.info("filtros disponíveis: %s", rotulo)
+    return 0

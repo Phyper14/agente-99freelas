@@ -1,0 +1,54 @@
+{
+  "url_listagem": "https://www.99freelas.com.br/projects?q={termo}&page={pagina}",
+  "palavras_busca": [
+    "",
+    "python",
+    "automação",
+    "planilha",
+    "site",
+    "wordpress",
+    "design",
+    "redação"
+  ],
+  "paginas": 3,
+  "pausa_segundos": 3,
+  "nota_minima": 3,
+  "max_propostas": 15,
+  "perfil": {
+    "nome": "SEU NOME",
+    "apresentacao": "Escreva aqui 2 ou 3 frases reais sobre você: o que faz, há quanto tempo, um resultado concreto que entregou.",
+    "habilidades": {
+      "python": 5,
+      "automação": 5,
+      "planilha": 4,
+      "excel": 4,
+      "scraping": 5,
+      "wordpress": 3,
+      "landing page": 4,
+      "redação": 3,
+      "design": 3
+    },
+    "evitar": [
+      "gratuito",
+      "sem pagamento",
+      "voluntário",
+      "teste não remunerado"
+    ],
+    "valor_hora": 50,
+    "horas_padrao": 5,
+    "minimo": 50
+  },
+  "ia": {
+    "ativa": true,
+    "modelo": "claude-sonnet-5-5",
+    "max_avaliacoes": 15
+  },
+  "alerta": {
+    "ativo": true,
+    "nota_ia_minima": 7,
+    "pontos_minimos": 8,
+    "idade_max_horas": 72,
+    "max_por_rodada": 5
+  },
+  "filtros_logado": {}
+}

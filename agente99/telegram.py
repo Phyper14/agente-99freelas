@@ -1,0 +1,64 @@
+"""Alerta por Telegram. Token e chat_id só por variável de ambiente; nunca logamos a URL (tem o token)."""
+import html
+import json
+import logging
+import os
+import urllib.error
+import urllib.request
+
+log = logging.getLogger("agente99.telegram")
+LIMITE = 4000  # a API aceita 4096; margem para as tags
+
+
+def configurado():
+    return bool(os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("TELEGRAM_CHAT_ID"))
+
+
+def montar_mensagem(pr):
+    e = html.escape
+    ia = pr.get("avaliacao")
+    nota = f"IA {ia['nota']}/10" if ia else f"{pr['pontos']} pts"
+    linhas = [f"<b>{e(pr['titulo'])}</b>", f"{nota} · orçamento sugerido R$ {pr['orcamento']:.0f}"]
+    if ia and ia["prazo_dias"]:
+        linhas[-1] += f" · {ia['prazo_dias']} dias"
+    if pr["meta"]["propostas"] is not None:
+        linhas.append(f"{pr['meta']['propostas']} propostas até agora")
+    if ia and ia["resumo"]:
+        linhas.append(e(ia["resumo"]))
+    if ia and ia["riscos"]:
+        linhas.append("⚠ " + e("; ".join(ia["riscos"])))
+    linhas.append(e(pr["url"]))
+    cabeca = "\n".join(linhas)
+    espaco = LIMITE - len(cabeca) - len("\n\n<pre></pre>") - 20
+    proposta = e(pr["proposta"])
+    if len(proposta) > espaco:
+        proposta = proposta[:max(espaco, 0)] + "…"
+    return f"{cabeca}\n\n<pre>{proposta}</pre>"
+
+
+def _enviar_texto(texto, rotulo, timeout=20):
+    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+    if not (token and chat):
+        return False
+    corpo = json.dumps({"chat_id": chat, "text": texto, "parse_mode": "HTML",
+                        "disable_web_page_preview": True}).encode()
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=corpo,
+                                 headers={"content-type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.load(r).get("ok") is True
+    except urllib.error.HTTPError as e:
+        log.error("Telegram recusou %s: HTTP %s", rotulo, e.code)
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
+        log.error("Telegram indisponível para %s (%s)", rotulo, type(e).__name__)
+    return False
+
+
+def enviar(pr, timeout=20):
+    """True se o Telegram aceitou o alerta do projeto."""
+    return _enviar_texto(montar_mensagem(pr), f"o projeto {pr['id']}", timeout)
+
+
+def avisar(texto):
+    """Aviso operacional (ex.: cookie expirado). Texto fixo do agente, sem conteúdo de terceiros."""
+    return _enviar_texto(html.escape(texto), "o aviso", 20)

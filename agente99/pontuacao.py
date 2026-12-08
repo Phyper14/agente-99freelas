@@ -1,0 +1,57 @@
+"""Pontuação por palavras-chave e orçamento-base (heurística, sem rede)."""
+import re
+import unicodedata
+
+
+def sem_acento(s):
+    return "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn").lower()
+
+
+def _contem(texto, termo):
+    """Casa a palavra inteira, com plural simples ('r' não casa dentro de 'programação')."""
+    return re.search(rf"(?<!\w){re.escape(sem_acento(termo))}(?:e?s)?(?!\w)", texto) is not None
+
+
+def pontuar(pr, perfil):
+    t = sem_acento(pr["texto"])
+    pts, motivos = 0, []
+    for hab, peso in perfil["habilidades"].items():
+        if _contem(t, hab):
+            pts += peso
+            motivos.append(f"+{peso} {hab}")
+    for neg in perfil.get("evitar", []):
+        if _contem(t, neg):
+            pts -= 10
+            motivos.append(f"-10 {neg}")
+    propostas = pr["meta"]["propostas"]
+    if propostas is not None:
+        if propostas <= 5:
+            pts += 2
+            motivos.append("+2 poucas propostas")
+        elif propostas >= 25:
+            pts -= 2
+            motivos.append("-2 muito disputado")
+    pr["pontos"], pr["motivos"] = pts, motivos
+    return pts
+
+
+def achar_valores(texto):
+    vals = []
+    for m in re.finditer(r"R\$\s*(\d+(?:\.\d{3})*(?:,\d{1,2})?)", texto):
+        vals.append(float(m.group(1).replace(".", "").replace(",", ".")))
+    return vals
+
+
+def sugerir_orcamento(pr, perfil):
+    base = round(perfil.get("horas_padrao", 5) * perfil.get("valor_hora", 50), -1)
+    minimo = perfil.get("minimo", 30)
+    vals = achar_valores(pr["texto"])
+    if vals:
+        cliente = max(vals)
+        pr["valor_cliente"] = cliente
+        # Cliente citou valor: ancora nele (5% abaixo se ele paga mais que seu preço-base;
+        # senão, seu preço-base limitado a +10% do que ele diz pagar).
+        alvo = cliente * 0.95 if cliente >= base else min(base, cliente * 1.1)
+        return max(round(alvo, -1), minimo)
+    pr["valor_cliente"] = None
+    return max(base, minimo)

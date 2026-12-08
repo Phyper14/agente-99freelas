@@ -1,0 +1,63 @@
+"""Carrega e valida config.json. Segredos vêm só de variáveis de ambiente, nunca do arquivo."""
+import json
+from pathlib import Path
+
+PADROES = {
+    "filtros_logado": {},
+    "ignorar_com_proposta": True,
+    "ignorar_visualizados": False,
+    "paginas": 3,
+    "pausa_segundos": 3,
+    "nota_minima": 3,
+    "max_propostas": 15,
+    "ia": {"ativa": True, "modelo": "claude-sonnet-5-5", "max_avaliacoes": 15},
+    "alerta": {"ativo": True, "nota_ia_minima": 7, "pontos_minimos": 8, "idade_max_horas": 72, "max_por_rodada": 5},
+}
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def _mesclar(base, extra):
+    saida = dict(base)
+    for k, v in extra.items():
+        saida[k] = _mesclar(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v
+    return saida
+
+
+def validar(cfg):
+    url = cfg.get("url_listagem")
+    if not isinstance(url, str) or "{pagina}" not in url or "{termo}" not in url:
+        raise ConfigError("url_listagem deve conter {termo} e {pagina}")
+    if not url.startswith("https://"):
+        raise ConfigError("url_listagem deve usar https://")
+    perfil = cfg.get("perfil")
+    if not isinstance(perfil, dict):
+        raise ConfigError("perfil ausente")
+    for campo in ("nome", "apresentacao"):
+        if not isinstance(perfil.get(campo), str) or not perfil[campo].strip():
+            raise ConfigError(f"perfil.{campo} obrigatório")
+    hab = perfil.get("habilidades")
+    if not isinstance(hab, dict) or not hab or not all(isinstance(v, (int, float)) for v in hab.values()):
+        raise ConfigError("perfil.habilidades deve mapear habilidade -> peso numérico")
+    for campo in ("valor_hora", "horas_padrao", "minimo"):
+        if not isinstance(perfil.get(campo, 1), (int, float)) or perfil.get(campo, 1) <= 0:
+            raise ConfigError(f"perfil.{campo} deve ser número positivo")
+    if not isinstance(cfg["paginas"], int) or cfg["paginas"] < 1:
+        raise ConfigError("paginas deve ser inteiro >= 1")
+    if cfg["pausa_segundos"] < 1:
+        raise ConfigError("pausa_segundos deve ser >= 1 (respeite o site)")
+    return cfg
+
+
+def carregar(caminho):
+    try:
+        bruto = json.loads(Path(caminho).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ConfigError(f"{caminho} não encontrado (copie config.exemplo.json para config.json e edite)") from None
+    except json.JSONDecodeError as e:
+        raise ConfigError(f"{caminho} inválido: {e}") from None
+    if not isinstance(bruto, dict):
+        raise ConfigError("config.json deve ser um objeto")
+    return validar(_mesclar(PADROES, bruto))

@@ -1,0 +1,8 @@
+vistos.db*
+config.json
+privado/
+relatorio.html
+__pycache__/
+.env
+.nn_cookie
+.venv-cookie/
