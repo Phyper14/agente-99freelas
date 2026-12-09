@@ -96,3 +96,7 @@ O repositório é público, então o relatório com títulos e propostas nunca v
 
 O relatório e o alerta do Telegram destacam "Escopo curto: bom para a primeira avaliação" quando a IA sugere valor e prazo pequenos e a nota final é aceitável: boa chance de fechar rápido e ganhar a primeira avaliação. Regra em `escopo_curto` (padrões: `valor_max` 1500, `prazo_max_dias` 10, `nota_minima` 5; `valor_max` 0 desliga). Sem IA ou sem os dois números, o destaque não aparece.
 
+## Quem entra no corte da IA
+
+Entre os projetos novos, os recentes (dentro de `alerta.idade_max_horas`) vêm antes dos antigos, que não podem mais alertar. Um recente que ficou fora do corte de `max_propostas` não é marcado como visto: volta na rodada seguinte. Para avaliar mais projetos numa execução local: `--max-avaliacoes 50` (sobrepõe `ia.max_avaliacoes` e eleva `max_propostas` para o mesmo valor, sem editar o config compartilhado com o Actions).
+
