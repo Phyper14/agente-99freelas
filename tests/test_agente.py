@@ -811,6 +811,36 @@ class LinhaDeComando(unittest.TestCase):
             self.assertEqual(code, 0)
 
 
+class TestarTelegram(unittest.TestCase):
+    def test_sem_credenciais_falha_sem_chamar_a_rede(self):
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch("urllib.request.urlopen") as u, \
+                self.assertLogs("agente99", "ERROR") as cap:
+            self.assertEqual(app.testar_telegram(), 1)
+            u.assert_not_called()
+        self.assertIn("TELEGRAM_BOT_TOKEN", "\n".join(cap.output))  # diz o que falta, não só que falhou
+
+    def test_envia_uma_mensagem_valida_e_devolve_0(self):
+        enviados = []
+        with mock.patch.object(telegram, "configurado", return_value=True), \
+                mock.patch.object(telegram, "enviar", side_effect=lambda p: enviados.append(p) or True):
+            self.assertEqual(app.testar_telegram(), 0)
+        self.assertEqual(len(enviados), 1)
+        msg = telegram.montar_mensagem(enviados[0])  # o exemplo tem de ser montável como alerta real
+        self.assertIn("Mensagem de teste", msg)
+        self.assertIn("8/10", msg)
+
+    def test_recusa_do_telegram_devolve_1(self):
+        with mock.patch.object(telegram, "configurado", return_value=True), \
+                mock.patch.object(telegram, "enviar", return_value=False), self.assertLogs("agente99", "ERROR"):
+            self.assertEqual(app.testar_telegram(), 1)
+
+    def test_comando_roda_sem_config_json(self):
+        main = LinhaDeComando.main()
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(app, "testar_telegram", return_value=0) as t:
+            self.assertEqual(main(["--testar-telegram"], base=Path(d)), 0)  # nenhum config.json em d
+            t.assert_called_once()
+
+
 class LogsPublicos(unittest.TestCase):
     def _logs(self, ci):
         ps = {p["id"]: p for p in extrair_projetos(FIXTURE.read_text(encoding="utf-8"))}
