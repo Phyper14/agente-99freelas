@@ -12,13 +12,14 @@ PADROES = {
     "max_propostas": 15,
     "max_requisicoes": 40,  # teto de páginas baixadas por rodada: o site bloqueia (429) quem exagera
     "concorrencia": {"valor_alto": 1000},  # projeto a partir deste valor (R$) perde um nível de penalidade; 0 desliga
-    "ia": {"ativa": True, "provedor": "anthropic", "modelo": "claude-sonnet-5-5", "max_avaliacoes": 15},
+    "ia": {"ativa": True, "provedor": "anthropic", "modelo": "claude-sonnet-5-5", "modelo_codex": "",
+           "max_avaliacoes": 15},
     "alerta": {"ativo": True, "nota_ia_minima": 7, "pontos_minimos": 8, "idade_max_horas": 72, "max_por_rodada": 5,
                "relatorio_diario": True},
 }
 
 
-PROVEDORES_IA = {"anthropic", "gemini"}
+PROVEDORES_IA = {"anthropic", "gemini", "codex"}
 
 
 class ConfigError(ValueError):

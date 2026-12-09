@@ -15,8 +15,9 @@ log = logging.getLogger("agente99")
 def _avaliar(pr, cfg, usar_ia):
     perfil = cfg["perfil"]
     pr["orcamento"] = sugerir_orcamento(pr, perfil)
-    pr["avaliacao"] = (ia.avaliar(pr, perfil, cfg["ia"]["modelo"], provedor=cfg["ia"]["provedor"])
-                        if usar_ia else None)
+    pr["avaliacao"] = (ia.avaliar(pr, perfil, cfg["ia"]["modelo"], provedor=cfg["ia"]["provedor"],
+                                  modelo_codex=cfg["ia"].get("modelo_codex", ""))
+                       if usar_ia else None)
     av = pr["avaliacao"]
     # A IA devia avaliar e não avaliou (503, cota...): sem nota não há alerta confiável, e o projeto
     # precisa voltar na próxima rodada em vez de ser dado como visto.

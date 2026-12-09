@@ -9,7 +9,7 @@ import urllib.error
 from pathlib import Path
 from unittest import mock
 
-from agente99 import app, banco, config, gemini, ia, relatorio, sessao, telegram
+from agente99 import app, banco, codex, config, gemini, ia, relatorio, sessao, telegram
 from agente99.parser import extrair_projetos
 from agente99.pontuacao import (achar_valores, aplicar_concorrencia, penalidade_concorrencia, pontuar,
                                  sugerir_orcamento)
@@ -1249,6 +1249,95 @@ class SemNota(unittest.TestCase):
             self.assertEqual(len(enviados), 2)
         finally:
             db.close()
+
+
+class ProvedorCodex(unittest.TestCase):
+    def setUp(self):
+        codex.limpar()
+        self.addCleanup(codex.limpar)
+        p = mock.patch.object(codex.shutil, "which", return_value="/usr/bin/codex")
+        p.start()
+        self.addCleanup(p.stop)
+
+    @staticmethod
+    def executor(resposta=None, codigo=0, capturas=None):
+        def falso(cmd, **kw):
+            if capturas is not None:
+                capturas.append((cmd, kw))
+            if resposta is not None:
+                Path(cmd[cmd.index("-o") + 1]).write_text(resposta, encoding="utf-8")
+            return mock.Mock(returncode=codigo, stdout="", stderr="")
+        return falso
+
+    def test_monta_o_comando_seguro_e_le_a_resposta(self):
+        capturas = []
+        with mock.patch.object(codex.subprocess, "run", self.executor("{\"nota\": 8}", capturas=capturas)):
+            self.assertEqual(codex.texto("PROMPT SECRETO", "gpt-x"), "{\"nota\": 8}")
+        cmd, kw = capturas[0]
+        self.assertEqual(cmd[:2], ["codex", "exec"])
+        for flag in ("--ephemeral", "--skip-git-repo-check"):
+            self.assertIn(flag, cmd)
+        self.assertEqual(cmd[cmd.index("-s") + 1], "read-only")  # sem escrita nem rede
+        self.assertEqual(cmd[cmd.index("-m") + 1], "gpt-x")
+        self.assertNotIn("PROMPT SECRETO", " ".join(cmd))  # prompt só pelo stdin
+        self.assertEqual(kw["input"], "PROMPT SECRETO")
+        self.assertEqual(kw["timeout"], codex.TIMEOUT_S)
+        self.assertNotEqual(Path(kw["cwd"]).resolve(), Path.cwd().resolve())  # fora do repositório
+
+    def test_sem_modelo_usa_o_padrao_do_codex(self):
+        capturas = []
+        with mock.patch.object(codex.subprocess, "run", self.executor("x", capturas=capturas)):
+            codex.texto("p", "")
+        self.assertNotIn("-m", capturas[0][0])
+
+    def test_saida_diferente_de_zero_devolve_none_sem_vazar_o_prompt(self):
+        with mock.patch.object(codex.subprocess, "run", self.executor(codigo=1)), \
+                self.assertLogs("agente99.codex", "WARNING") as cap:
+            self.assertIsNone(codex.texto("PROMPT SECRETO"))
+        self.assertNotIn("PROMPT SECRETO", "\n".join(cap.output))
+        self.assertIn("codex login status", "\n".join(cap.output))  # diz o que fazer
+
+    def test_timeout_e_resposta_ausente_devolvem_none(self):
+        import subprocess
+        with mock.patch.object(codex.subprocess, "run", side_effect=subprocess.TimeoutExpired("codex", 1)), \
+                self.assertLogs("agente99.codex", "WARNING"):
+            self.assertIsNone(codex.texto("p"))
+        with mock.patch.object(codex.subprocess, "run", self.executor(None)), \
+                self.assertLogs("agente99.codex", "WARNING"):
+            self.assertIsNone(codex.texto("p"))  # saiu 0 mas não escreveu o arquivo
+
+    def test_sem_codex_no_path_desiste_pelo_resto_da_rodada(self):
+        with mock.patch.object(codex.shutil, "which", return_value=None), \
+                mock.patch.object(codex.subprocess, "run") as run, self.assertLogs("agente99.codex", "ERROR") as cap:
+            self.assertIsNone(codex.texto("p"))
+            self.assertIsNone(codex.texto("p"))
+            run.assert_not_called()
+        self.assertEqual(len(cap.records), 1)  # a segunda chamada nem procura o codex nem loga de novo
+
+    def test_avaliar_roteia_para_o_codex_e_valida_a_resposta(self):
+        ia.limpar_cache()
+        resposta = json.dumps({"nota": 8, "proposta": "Olá, posso ajudar.", "valor": 900, "prazo_dias": 7})
+        with mock.patch.object(codex.subprocess, "run", self.executor(resposta)), \
+                mock.patch("urllib.request.urlopen") as rede:
+            av = ia.avaliar(projeto(), PERFIL, "modelo-gemini", provedor="codex", modelo_codex="gpt-x")
+        self.assertEqual((av["nota"], av["valor"]), (8, 900.0))
+        rede.assert_not_called()  # nenhuma API HTTP é usada
+
+    def test_config_aceita_codex_e_flag_sobrepoe_o_provedor(self):
+        base = {"nome": "N", "apresentacao": "A", "habilidades": {"go": 1}}
+        cfg = config.validar(config._mesclar(config.PADROES, {
+            "perfil": base, "url_listagem": "https://x.com/?q={termo}&page={pagina}", "ia": {"provedor": "codex"}}))
+        self.assertEqual(cfg["ia"]["provedor"], "codex")
+        main = LinhaDeComando.main()
+        vistos = []
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(app, "rodar", side_effect=lambda c, a, b, p: vistos.append(c["ia"]["provedor"])):
+            arq = Path(d) / "c.json"
+            arq.write_text(json.dumps({"url_listagem": "https://s/projects?q={termo}&page={pagina}",
+                                       "perfil": {**PERFIL, "habilidades": {"x": 1}}}))
+            self.assertEqual(main(["--config", str(arq), "--ia", "codex"], base=Path(d)), 0)
+            self.assertEqual(main(["--config", str(arq)], base=Path(d)), 0)
+        self.assertEqual(vistos, ["codex", config.PADROES["ia"]["provedor"]])
 
 
 class TestarTelegram(unittest.TestCase):

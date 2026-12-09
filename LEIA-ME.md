@@ -82,3 +82,13 @@ O repositório é público, então o relatório com títulos e propostas nunca v
 - `concorrencia.valor_alto` (padrão 1000, 0 desliga): projeto cujo valor sugerido pela IA é a partir desse valor (R$) perde um nível da penalidade por número de propostas.
 - Projeto que a IA não conseguiu avaliar gera `sem-nota.md` no seu Telegram (no máximo a cada 6 h, ou sob demanda com "Enviar relatório"): título, link, números e o texto completo, prontos para colar numa conversa.
 
+## IA local com o Codex (sem Google nem API)
+
+`python3 agente.py --config ../agente-99freelas-config/config.json --ia codex --loop 30`
+
+- Usa o `codex exec` instalado na sua máquina e a sua conta já logada (`codex login status`). Por isso só roda localmente: o GitHub Actions não tem o codex.
+- `ia.modelo_codex` (opcional) escolhe o modelo; vazio usa o padrão do codex. Cada chamada leva ~10 s e roda em modo somente leitura, numa pasta vazia, sem acesso a rede.
+- O texto dos projetos vai para a OpenAI, como iria ao Google ou à Anthropic nos outros provedores.
+- No terminal, exporte `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID` (e `NN_COOKIE` se usar) antes de rodar.
+- O histórico local (`vistos.db`) é separado do cache do Actions: com os dois ativos você recebe alertas duplicados. Desative um deles (`gh workflow disable agente.yml` pausa o do Actions).
+
