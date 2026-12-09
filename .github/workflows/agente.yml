@@ -2,7 +2,7 @@ name: agente
 
 on:
   schedule:
-    - cron: "25,55 * * * *" # a cada 30 min; minutos 25 e 55 evitam o pico da hora cheia
+    - cron: "*/5 * * * *" # a cada 30 min; minutos 25 e 55 evitam o pico da hora cheia
   workflow_dispatch:
     inputs:
       testar_telegram:
