@@ -613,6 +613,37 @@ class ProvedorGemini(unittest.TestCase):
         self.assertIsNone(self.avaliar(falso))  # rodada seguinte do mesmo processo
         self.assertEqual(len(chamadas), gemini.TENTATIVAS)  # nenhuma chamada nova
 
+    def test_erro_temporario_espera_e_tenta_de_novo(self):
+        import urllib.error
+        chamadas = []
+
+        def falso(req, timeout=None):
+            chamadas.append(1)
+            if len(chamadas) < 3:
+                raise urllib.error.HTTPError(req.full_url, 503, "sobrecarga", {}, None)
+            return Resposta(RESPOSTA_GEMINI)
+
+        with self.assertLogs("agente99.gemini", "WARNING"):
+            self.assertEqual(self.avaliar(falso)["nota"], 8)
+        self.assertEqual(len(chamadas), 3)
+        self.assertIn(gemini.ESPERA_5XX_S, self.esperas)
+        self.assertIn(2 * gemini.ESPERA_5XX_S, self.esperas)  # a espera cresce
+
+    def test_erro_temporario_persistente_devolve_none_sem_desligar_a_ia(self):
+        import urllib.error
+        chamadas = []
+
+        def falso(req, timeout=None):
+            chamadas.append(1)
+            raise urllib.error.HTTPError(req.full_url, 503, "sobrecarga", {}, None)
+
+        with self.assertLogs("agente99.gemini", "WARNING"):
+            self.assertIsNone(self.avaliar(falso))
+        self.assertEqual(len(chamadas), gemini.TENTATIVAS)
+        with self.assertLogs("agente99.gemini", "WARNING"):
+            self.avaliar(falso)
+        self.assertEqual(len(chamadas), 2 * gemini.TENTATIVAS)  # só a cota (429) desliga a IA
+
     def test_erro_nao_429_nao_repete(self):
         import urllib.error
         chamadas = []
@@ -1051,6 +1082,49 @@ class RodadaComRelatorio(unittest.TestCase):
             app.rodar(cfg, args, Path(d), threading.Event())
         self.assertIn("alerta enviado", enviado["doc"])
         self.assertIn('class="chip ok"', enviado["doc"])  # o relatório recebe a marca de alertado
+
+    def _rodar_com_ia(self, avaliacao, db_dir, relatorios):
+        ps = {p["id"]: p for p in extrair_projetos(FIXTURE.read_text(encoding="utf-8"))}
+        cfg = config.PADROES | {"nota_minima": -99, "perfil": {**PERFIL, "habilidades": {"carta": 3}},
+                                "ia": {**config.PADROES["ia"], "ativa": True},
+                                "alerta": {**config.PADROES["alerta"], "pontos_minimos": -99,
+                                           "idade_max_horas": 10**9}}
+        args = mock.Mock(arquivo=None, paginas=None, sem_ia=False, sem_alerta=False, enviar_relatorio=True)
+        enviados = []
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(app, "coletar", return_value=ps), \
+                mock.patch.object(app, "_ids_a_ignorar", return_value=set()), \
+                mock.patch.object(app.ia, "avaliar", return_value=avaliacao), \
+                mock.patch.object(telegram, "configurado", return_value=True), \
+                mock.patch.object(telegram, "enviar", side_effect=lambda p: enviados.append(p) or True), \
+                mock.patch.object(telegram, "enviar_arquivo",
+                                  side_effect=lambda c, l: relatorios.append(Path(c).read_text(encoding="utf-8")) or True):
+            app.rodar(cfg, args, Path(db_dir), threading.Event())
+        return ps, enviados
+
+    def test_ia_que_falha_nao_alerta_nao_marca_visto_e_aparece_no_relatorio(self):
+        relatorios = []
+        with tempfile.TemporaryDirectory() as d:
+            ps, enviados = self._rodar_com_ia(None, d, relatorios)
+            self.assertEqual(enviados, [])  # sem nota, nem com pontos de sobra
+            db = banco.abrir(Path(d) / "vistos.db")
+            try:
+                self.assertTrue(all(banco.ja_visto(db, i) is False for i in ps))
+            finally:
+                db.close()
+        self.assertIn("IA indisponível", relatorios[0])  # o relatório mostra o projeto assim mesmo
+
+    def test_ia_que_avalia_continua_alertando_e_marcando_visto(self):
+        av = {"nota": 9, "nota_final": 9, "penalidade": 0, "prazo_dias": 5, "resumo": "ok",
+              "riscos": [], "valor": 300, "proposta": "texto"}
+        with tempfile.TemporaryDirectory() as d:
+            ps, enviados = self._rodar_com_ia(av, d, [])
+            self.assertEqual(len(enviados), config.PADROES["alerta"]["max_por_rodada"])
+            db = banco.abrir(Path(d) / "vistos.db")
+            try:
+                self.assertTrue(all(banco.ja_visto(db, i) is True for i in ps))
+            finally:
+                db.close()
 
 
 class TestarTelegram(unittest.TestCase):

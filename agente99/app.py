@@ -18,6 +18,9 @@ def _avaliar(pr, cfg, usar_ia):
     pr["avaliacao"] = (ia.avaliar(pr, perfil, cfg["ia"]["modelo"], provedor=cfg["ia"]["provedor"])
                         if usar_ia else None)
     av = pr["avaliacao"]
+    # A IA devia avaliar e não avaliou (503, cota...): sem nota não há alerta confiável, e o projeto
+    # precisa voltar na próxima rodada em vez de ser dado como visto.
+    pr["ia_falhou"] = bool(usar_ia and not av)
     if av:
         aplicar_concorrencia(av, pr["meta"]["propostas"])
         if av["valor"] and av["valor"] >= perfil.get("minimo", 30):
@@ -50,6 +53,8 @@ def situacao_do_alerta(pr, cfg, agora, enviados):
         partes.append(f"publicado há {int((agora - idade) / 3600)} h")
     if pr["id"] in enviados:
         partes.append("alerta enviado")
+    elif pr.get("ia_falhou"):
+        partes.append("sem alerta: IA indisponível, será reavaliado na próxima rodada")
     elif idade is not None and agora - idade > a["idade_max_horas"] * 3600:
         partes.append(f"sem alerta: mais de {a['idade_max_horas']} h")
     elif pr["avaliacao"] and pr["avaliacao"]["nota_final"] < a["nota_ia_minima"]:
@@ -63,6 +68,8 @@ def situacao_do_alerta(pr, cfg, agora, enviados):
 
 def merece_alerta(pr, cfg, agora):
     a = cfg["alerta"]
+    if pr.get("ia_falhou"):
+        return False
     idade = pr.get("publicado_em")
     if idade is not None and agora - idade > a["idade_max_horas"] * 3600:
         return False
@@ -109,6 +116,8 @@ def rodar(cfg, args, base, parar):
             _enviar_relatorio(db, cfg, args, base / "relatorio.html")
         if not args.arquivo:
             for p in novos:
+                if p.get("ia_falhou"):
+                    continue  # volta na próxima rodada, quando a IA puder avaliar
                 banco.marcar(db, p, notificado=p["id"] in enviados)
     finally:
         db.close()
