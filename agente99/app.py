@@ -7,7 +7,7 @@ from pathlib import Path
 from . import banco, ia, relatorio, sessao, telegram
 from .coleta import baixar, coletar, ids_com_filtro
 from .parser import extrair_projetos
-from .pontuacao import aplicar_concorrencia, pontuar, sugerir_orcamento
+from .pontuacao import aplicar_concorrencia, escopo_curto, pontuar, sugerir_orcamento
 
 log = logging.getLogger("agente99")
 
@@ -27,6 +27,7 @@ def _avaliar(pr, cfg, usar_ia):
         if av["valor"] and av["valor"] >= perfil.get("minimo", 30):
             pr["orcamento"] = round(av["valor"], -1) or av["valor"]
         pr["proposta"] = av["proposta"]
+        pr["escopo_curto"] = escopo_curto(av, cfg["escopo_curto"])
     else:
         pr["proposta"] = relatorio.proposta_modelo(pr, perfil, pr["orcamento"])
 
