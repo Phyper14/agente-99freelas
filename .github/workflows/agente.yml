@@ -83,3 +83,38 @@ jobs:
         with:
           path: vistos.db
           key: vistos-${{ github.run_id }}
+
+  # O `schedule` do GitHub é "melhor esforço": em repositório novo e público dispara poucas vezes por
+  # dia (ou nenhuma). Por isso cada rodada agenda a próxima com workflow_dispatch, que não tem essa
+  # limitação; o cron acima fica só como reserva para retomar a corrente se ela quebrar.
+  reagendar:
+    needs: rodar
+    # Roda mesmo se o agente falhar (senão uma falha interromperia a corrente); não roda no teste do
+    # Telegram nem quando a execução foi cancelada.
+    if: ${{ !cancelled() && !inputs.testar_telegram }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      actions: write # necessário para disparar o próprio workflow
+      contents: read
+    steps:
+      - name: Agendar a próxima rodada
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # Outra rodada já espera na fila (cron de reserva ou disparo manual): ela mantém a corrente,
+          # então não criamos uma segunda e as correntes não se multiplicam.
+          fila=$(gh run list --repo "$REPO" --workflow agente.yml --status queued --json databaseId --jq 'length')
+          if [ "$fila" -gt 0 ]; then
+            echo "já há $fila rodada(s) na fila; não agendo outra"
+            exit 0
+          fi
+          agora=$(date +%s)
+          proxima=$(( (agora / 1800 + 1) * 1800 ))
+          if [ $(( proxima - agora )) -lt 60 ]; then proxima=$(( proxima + 1800 )); fi
+          echo "próxima rodada em $(( proxima - agora )) s"
+          sleep $(( proxima - agora ))
+          gh workflow run agente.yml --repo "$REPO" --ref "${{ github.event.repository.default_branch }}"

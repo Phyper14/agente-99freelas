@@ -49,7 +49,7 @@ Por ser público:
 - Os logs do Actions são visíveis a todos, então no CI o agente não registra títulos nem notas dos projetos. Também **não há artefato do relatório**: as propostas só chegam pelo Telegram.
 - O workflow só dispara por agenda e manualmente, nunca por `pull_request`, para que ninguém consiga rodá-lo com seus secrets. Não adicione esse gatilho.
 - O GitHub **desativa agendamentos de repositório público após 60 dias sem atividade** (commit, por exemplo). Se o Telegram ficar mudo, confira a aba Actions e reative.
-- O GitHub pode atrasar ou pular execuções agendadas, e não testei se o 99freelas aceita os IPs do GitHub. Teste com "Run workflow".
+- O `schedule` do GitHub dispara poucas vezes por dia em repositório novo e público. Por isso cada rodada agenda a próxima sozinha (job `reagendar`, via `workflow_dispatch`); o cron fica só como reserva. Se a corrente quebrar, rode "Run workflow" uma vez. Não testei se o 99freelas aceita os IPs do GitHub. Teste com "Run workflow".
 - Localmente nada muda: `config.json` ao lado do agente, ou `--config caminho`.
 
 ## Como decide
