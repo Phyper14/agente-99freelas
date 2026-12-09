@@ -15,6 +15,7 @@ Uso:
     python3 agente.py --sem-ia              # sem chamar a API
     python3 agente.py --sem-alerta          # sem Telegram
     python3 agente.py --config outro.json   # usa outro arquivo de configuração (padrão: config.json)
+    python3 agente.py --testar-telegram     # envia uma mensagem de exemplo e sai
     python3 agente.py --arquivo pagina.html # testa com HTML salvo, sem internet e sem gravar histórico
 """
 import argparse
@@ -36,12 +37,15 @@ def main(argv=None, base=BASE):
     ap.add_argument("--sem-alerta", action="store_true")
     ap.add_argument("--arquivo")
     ap.add_argument("--config", help="caminho do config.json (padrão: config.json ao lado do agente)")
+    ap.add_argument("--testar-telegram", action="store_true", help="envia uma mensagem de exemplo e sai")
     ap.add_argument("--verificar-sessao", action="store_true", help="testa o NN_COOKIE e sai")
     ap.add_argument("--loop", type=int, metavar="MIN")
     args = ap.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, stream=sys.stderr,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    if args.testar_telegram:  # não depende do perfil: roda mesmo sem config.json
+        return app.testar_telegram()
     try:
         cfg = config.carregar(args.config or base / "config.json")
     except config.ConfigError as e:

@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "7,37 * * * *" # a cada 30 min; minutos 7 e 37 evitam o pico da hora cheia
   workflow_dispatch:
+    inputs:
+      testar_telegram:
+        description: "Só envia uma mensagem de teste ao Telegram (não coleta nem avalia projetos)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -45,7 +50,15 @@ jobs:
           key: vistos-${{ github.run_id }}
           restore-keys: vistos-
 
+      - name: Testar Telegram
+        if: ${{ inputs.testar_telegram }}
+        run: python agente.py --testar-telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
       - name: Rodar agente
+        if: ${{ !inputs.testar_telegram }}
         run: python agente.py --paginas 2 --config privado/config.json
         env:
           NN_COOKIE: ${{ secrets.NN_COOKIE }}

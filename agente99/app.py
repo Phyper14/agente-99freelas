@@ -142,3 +142,23 @@ def verificar_sessao(cfg, parar):
     for rotulo in sessao.filtros_de_freelancer(pagina):
         log.info("filtros disponíveis: %s", rotulo)
     return 0
+
+
+def testar_telegram():
+    """Envia uma mensagem de exemplo no formato real do alerta. Código de saída: 0 ok, 1 falhou."""
+    if not telegram.configurado():
+        log.error("TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID não definidos")
+        return 1
+    exemplo = {
+        "id": "teste", "titulo": "Mensagem de teste do agente 99freelas", "url": "https://www.99freelas.com.br/projects",
+        "pontos": 0, "orcamento": 300, "proposta": "Este é um exemplo do texto da proposta que chegará aqui.",
+        "meta": {"categoria": "", "nivel": "", "propostas": 3, "interessados": 5},
+        "avaliacao": {"nota": 8, "nota_final": 8, "penalidade": 0, "prazo_dias": 5,
+                      "resumo": "Alerta de teste: se você leu isto, o Telegram está funcionando.",
+                      "riscos": [], "valor": 300, "proposta": ""},
+    }
+    if telegram.enviar(exemplo):
+        log.info("mensagem de teste enviada ao Telegram")
+        return 0
+    log.error("o Telegram não aceitou a mensagem de teste (veja o erro acima)")
+    return 1
