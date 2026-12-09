@@ -802,6 +802,13 @@ class Relatorio(unittest.TestCase):
         base = dict(titulo="T", pontos=2, motivos=[], orcamento=1200, proposta="p", avaliacao=self.IA)
         return projeto(**{**base, **extra})
 
+    def test_modelo_de_proposta_preserva_virgulas_e_formata_o_valor_em_reais(self):
+        perfil = {**PERFIL, "apresentacao": "Faço A, B e C; cartão, PIX e mais."}
+        txt = relatorio.proposta_modelo({"titulo": "Projeto, grande"}, perfil, 12345)
+        self.assertIn("Faço A, B e C; cartão, PIX e mais.", txt)  # vírgulas do perfil intactas
+        self.assertIn("com qualidade, eu faria", txt)  # e as do texto fixo
+        self.assertIn("Valor: R$ 12.345.", txt)  # só o número troca vírgula por ponto
+
     def test_card_mostra_nota_final_desconto_e_avisos_de_revisao(self):
         doc = self._gerar([self._p()])
         self.assertIn("Nota 6 de 10", doc)
