@@ -103,8 +103,9 @@ def rodar(cfg, args, base, parar):
         agora = time.time()
         for p in bons:
             p["situacao"] = situacao_do_alerta(p, cfg, agora, enviados)
+            p["alertado"] = p["id"] in enviados
         if bons:
-            relatorio.gerar(bons, base / "relatorio.html")
+            relatorio.gerar(bons, base / "relatorio.html", agora)
             _enviar_relatorio(db, cfg, args, base / "relatorio.html")
         if not args.arquivo:
             for p in novos:
