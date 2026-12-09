@@ -10,9 +10,12 @@ PADROES = {
     "pausa_segundos": 3,
     "nota_minima": 3,
     "max_propostas": 15,
-    "ia": {"ativa": True, "modelo": "claude-sonnet-5-5", "max_avaliacoes": 15},
+    "ia": {"ativa": True, "provedor": "anthropic", "modelo": "claude-sonnet-5-5", "max_avaliacoes": 15},
     "alerta": {"ativo": True, "nota_ia_minima": 7, "pontos_minimos": 8, "idade_max_horas": 72, "max_por_rodada": 5},
 }
+
+
+PROVEDORES_IA = {"anthropic", "gemini"}
 
 
 class ConfigError(ValueError):
@@ -44,6 +47,10 @@ def validar(cfg):
     for campo in ("valor_hora", "horas_padrao", "minimo"):
         if not isinstance(perfil.get(campo, 1), (int, float)) or perfil.get(campo, 1) <= 0:
             raise ConfigError(f"perfil.{campo} deve ser número positivo")
+    if cfg["ia"]["provedor"] not in PROVEDORES_IA:
+        raise ConfigError(f"ia.provedor deve ser um de {sorted(PROVEDORES_IA)}")
+    if not isinstance(cfg["ia"]["modelo"], str) or not cfg["ia"]["modelo"].strip():
+        raise ConfigError("ia.modelo obrigatório")
     if not isinstance(cfg["paginas"], int) or cfg["paginas"] < 1:
         raise ConfigError("paginas deve ser inteiro >= 1")
     if cfg["pausa_segundos"] < 1:

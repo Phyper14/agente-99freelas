@@ -55,3 +55,20 @@ def sugerir_orcamento(pr, perfil):
         return max(round(alvo, -1), minimo)
     pr["valor_cliente"] = None
     return max(base, minimo)
+
+
+# (propostas a partir de, pontos descontados): a IA lê o texto, mas subestima a disputa.
+FAIXAS_CONCORRENCIA = ((100, 3), (50, 2), (25, 1))
+
+
+def penalidade_concorrencia(propostas):
+    if propostas is None:
+        return 0
+    return next((pen for limite, pen in FAIXAS_CONCORRENCIA if propostas >= limite), 0)
+
+
+def aplicar_concorrencia(avaliacao, propostas):
+    """Preenche penalidade e nota_final (nunca abaixo de 0) na avaliação da IA."""
+    avaliacao["penalidade"] = penalidade_concorrencia(propostas)
+    avaliacao["nota_final"] = max(0, avaliacao["nota"] - avaliacao["penalidade"])
+    return avaliacao

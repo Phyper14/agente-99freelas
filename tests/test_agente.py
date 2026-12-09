@@ -7,9 +7,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from agente99 import app, banco, config, ia, relatorio, sessao, telegram
+from agente99 import app, banco, config, gemini, ia, relatorio, sessao, telegram
 from agente99.parser import extrair_projetos
-from agente99.pontuacao import achar_valores, pontuar, sugerir_orcamento
+from agente99.pontuacao import (achar_valores, aplicar_concorrencia, penalidade_concorrencia, pontuar,
+                                 sugerir_orcamento)
 
 FIXTURE = Path(__file__).parent / "fixtures" / "listagem_real.html"
 PERFIL = {"nome": "Ana", "apresentacao": "Dev.", "habilidades": {"python": 5, "r": 3},
@@ -96,6 +97,68 @@ class Pontuacao(unittest.TestCase):
 
     def test_orcamento_sem_valor_usa_horas_vezes_valor_hora(self):
         self.assertEqual(sugerir_orcamento(projeto(), PERFIL), 250)
+
+
+class Concorrencia(unittest.TestCase):
+    def test_faixas_de_desconto(self):
+        casos = {None: 0, 0: 0, 24: 0, 25: 1, 49: 1, 50: 2, 99: 2, 100: 3, 500: 3}
+        for propostas, esperado in casos.items():
+            self.assertEqual(penalidade_concorrencia(propostas), esperado, propostas)
+
+    def test_nota_final_desconta_e_nunca_fica_negativa(self):
+        self.assertEqual(aplicar_concorrencia({"nota": 9}, 176), {"nota": 9, "penalidade": 3, "nota_final": 6})
+        self.assertEqual(aplicar_concorrencia({"nota": 2}, 176)["nota_final"], 0)
+        self.assertEqual(aplicar_concorrencia({"nota": 9}, 3)["nota_final"], 9)
+
+    def test_alerta_usa_a_nota_descontada_e_nao_a_bruta(self):
+        cfg = Alerta.CFG
+        disputado = projeto(pontos=1, avaliacao={"nota": 9, "nota_final": 6, "penalidade": 3})
+        livre = projeto(pontos=1, avaliacao={"nota": 7, "nota_final": 7, "penalidade": 0})
+        self.assertFalse(app.merece_alerta(disputado, cfg, time.time()))
+        self.assertTrue(app.merece_alerta(livre, cfg, time.time()))
+
+    def test_ordem_usa_a_nota_descontada(self):
+        a = projeto(id="a", pontos=1, avaliacao={"nota_final": 6})  # 9 bruto, 176 propostas
+        b = projeto(id="b", pontos=1, avaliacao={"nota_final": 7})
+        c = projeto(id="c", pontos=50, avaliacao=None)  # sem IA vai para o fim
+        self.assertEqual([p["id"] for p in sorted([a, c, b], key=app._chave_de_ordem, reverse=True)],
+                         ["b", "a", "c"])
+
+    def test_avaliar_do_app_aplica_o_desconto_pelas_propostas_do_projeto(self):
+        cfg = config.PADROES | {"perfil": PERFIL}
+        p = projeto(texto="x", meta={**projeto()["meta"], "propostas": 176})
+        bruta = {"nota": 9, "nota_final": 9, "penalidade": 0, "resumo": "", "riscos": [],
+                 "valor": None, "prazo_dias": None, "proposta": "ok"}
+        with mock.patch.object(app.ia, "avaliar", return_value=bruta):
+            app._avaliar(p, cfg, True)
+        self.assertEqual((p["avaliacao"]["nota_final"], p["avaliacao"]["penalidade"]), (6, 3))
+
+    def test_relatorio_e_telegram_mostram_o_desconto(self):
+        ia_ = {"nota": 9, "nota_final": 6, "penalidade": 3, "resumo": "", "riscos": [], "prazo_dias": None}
+        self.assertEqual(relatorio.nota_texto(ia_), "6/10 (9 - 3 de concorrência)")
+        self.assertEqual(relatorio.nota_texto({**ia_, "nota_final": 9, "penalidade": 0}), "9/10")
+        msg = telegram.montar_mensagem(projeto(pontos=1, orcamento=100, proposta="p", avaliacao=ia_))
+        self.assertIn("6/10 (9 - 3 de concorrência)", msg)
+
+
+class AvisosDaProposta(unittest.TestCase):
+    def test_pega_superlativos_de_experiencia(self):
+        for texto in ("Tenho total experiência com APIs", "forte experiência em Go", "Sou especialista em Python",
+                      "ampla experiência", "Sou um EXPERT em dados", "Tenho experiência sólida em automações",
+                      "tenho forte base em SQL", "domínio profundo de Go", "conhecimento amplo de redes",
+                      "domínio sólido de APIs", "conhecimento vasto de dados"):
+            self.assertTrue(ia.avisos_da_proposta(texto), texto)
+
+    def test_nao_acusa_frase_normal(self):
+        self.assertEqual(ia.avisos_da_proposta("Tenho experiência com Go e Python em projetos de API."), [])
+
+    def test_aviso_entra_nos_riscos_da_avaliacao(self):
+        d = {"nota": 7, "proposta": "Tenho total experiência nisso.", "riscos": ["escopo vago"]}
+        r = ia.validar_avaliacao(d)
+        self.assertEqual(r["riscos"], ["escopo vago", "Revisar: afirmação forte de experiência na proposta"])
+
+    def test_sem_superlativo_nao_adiciona_risco(self):
+        self.assertEqual(ia.validar_avaliacao({"nota": 7, "proposta": "Olá, posso ajudar.", "riscos": []})["riscos"], [])
 
 
 class Config(unittest.TestCase):
@@ -324,6 +387,304 @@ class ScriptCookie(unittest.TestCase):
         self.assertEqual(cmd[-2:], ["--repo", "dono/repo"])
 
 
+class Resposta:
+    def __init__(self, dados):
+        self._dados = dados
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self):
+        return json.dumps(self._dados).encode()
+
+
+AVALIACAO_OK = {"nota": 8, "resumo": "r", "riscos": [], "valor": 300, "prazo_dias": 3, "proposta": "Olá"}
+RESPOSTA_IA = {"content": [{"type": "text", "text": json.dumps(AVALIACAO_OK)}]}
+ENV_WIF = {"ANTHROPIC_FEDERATION_RULE_ID": "fdrl_x", "ANTHROPIC_ORGANIZATION_ID": "org-1",
+           "ANTHROPIC_SERVICE_ACCOUNT_ID": "svac_x", "ANTHROPIC_WORKSPACE_ID": "wrkspc_x",
+           "ACTIONS_ID_TOKEN_REQUEST_URL": "https://gh.example/token?api-version=2",
+           "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "req-tok"}
+
+
+class FederacaoIA(unittest.TestCase):
+    def setUp(self):
+        ia.limpar_cache()
+        self.addCleanup(ia.limpar_cache)
+
+    def roteiro(self, jwt="JWT-1", expires_in=600):
+        """urlopen falso: responde GitHub, troca de token e mensagem, e guarda as requisições."""
+        self.reqs = []
+
+        def falso(req, timeout=None):
+            self.reqs.append(req)
+            if req.full_url.startswith("https://gh.example"):
+                return Resposta({"value": jwt})
+            if req.full_url == ia.TOKEN_URL:
+                return Resposta({"access_token": "sk-ant-oat01-ACESSO", "token_type": "Bearer",
+                                 "expires_in": expires_in})
+            return Resposta(RESPOSTA_IA)
+        return falso
+
+    def avaliar(self, env, falso):
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch("urllib.request.urlopen", falso):
+            return ia.avaliar(projeto(), PERFIL, "m")
+
+    def test_troca_o_jwt_e_chama_a_api_com_bearer(self):
+        r = self.avaliar(ENV_WIF, self.roteiro())
+        self.assertEqual(r["nota"], 8)
+        github, troca, msg = self.reqs
+        self.assertEqual(github.headers["Authorization"], "Bearer req-tok")
+        self.assertIn("audience=https%3A%2F%2Fapi.anthropic.com", github.full_url)
+        corpo = json.loads(troca.data)
+        self.assertEqual(corpo["assertion"], "JWT-1")
+        self.assertEqual(corpo["grant_type"], "urn:ietf:params:oauth:grant-type:jwt-bearer")
+        self.assertEqual((corpo["federation_rule_id"], corpo["organization_id"]), ("fdrl_x", "org-1"))
+        self.assertEqual((corpo["service_account_id"], corpo["workspace_id"]), ("svac_x", "wrkspc_x"))
+        self.assertEqual(msg.headers["Authorization"], "Bearer sk-ant-oat01-ACESSO")
+        self.assertNotIn("X-api-key", msg.headers)
+
+    def test_chave_de_api_tem_prioridade_e_dispensa_a_troca(self):
+        r = self.avaliar({**ENV_WIF, "ANTHROPIC_API_KEY": "k"}, self.roteiro())
+        self.assertEqual(r["nota"], 8)
+        self.assertEqual(len(self.reqs), 1)
+        self.assertEqual(self.reqs[0].headers["X-api-key"], "k")
+
+    def test_token_em_cache_nao_repete_a_troca(self):
+        falso = self.roteiro()
+        self.avaliar(ENV_WIF, falso)
+        self.avaliar(ENV_WIF, falso)
+        self.assertEqual(sum(r.full_url == ia.TOKEN_URL for r in self.reqs), 1)
+
+    def test_token_vencido_pede_jwt_novo_e_troca_de_novo(self):
+        falso = self.roteiro(expires_in=30)  # menor que a margem de renovação
+        self.avaliar(ENV_WIF, falso)
+        self.avaliar(ENV_WIF, falso)
+        self.assertEqual(sum(r.full_url == ia.TOKEN_URL for r in self.reqs), 2)
+        self.assertEqual(sum(r.full_url.startswith("https://gh.example") for r in self.reqs), 2)
+
+    def test_troca_recusada_devolve_none_sem_chamar_a_api_nem_vazar_jwt(self):
+        import urllib.error
+        reqs = []
+
+        def falso(req, timeout=None):
+            reqs.append(req.full_url)
+            if req.full_url.startswith("https://gh.example"):
+                return Resposta({"value": "JWT-SECRETO"})
+            raise urllib.error.HTTPError(req.full_url, 401, "Authentication failed", {}, None)
+
+        with self.assertLogs("agente99.ia", "WARNING") as cap:
+            r = self.avaliar(ENV_WIF, falso)
+        self.assertIsNone(r)
+        self.assertNotIn(ia.API, reqs)
+        self.assertIn("HTTP 401", "\n".join(cap.output))
+        self.assertNotIn("JWT-SECRETO", "\n".join(cap.output))
+
+    def test_sem_variaveis_do_runner_nao_tenta_federacao(self):
+        env = {k: v for k, v in ENV_WIF.items() if not k.startswith("ACTIONS_")}
+        with mock.patch("urllib.request.urlopen") as u, mock.patch.dict(os.environ, env, clear=True), \
+                self.assertNoLogs("agente99.ia", "WARNING"):
+            self.assertIsNone(ia.avaliar(projeto(), PERFIL, "m"))
+            u.assert_not_called()
+
+    def test_sem_regra_ou_organizacao_nao_tenta_federacao(self):
+        for faltando in ("ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID"):
+            env = {k: v for k, v in ENV_WIF.items() if k != faltando}
+            with mock.patch("urllib.request.urlopen") as u, mock.patch.dict(os.environ, env, clear=True):
+                self.assertIsNone(ia.avaliar(projeto(), PERFIL, "m"))
+                u.assert_not_called()
+
+    def test_ids_opcionais_vazios_ficam_fora_do_corpo(self):
+        env = {**ENV_WIF, "ANTHROPIC_SERVICE_ACCOUNT_ID": "", "ANTHROPIC_WORKSPACE_ID": ""}
+        self.avaliar(env, self.roteiro())
+        corpo = json.loads(self.reqs[1].data)
+        self.assertNotIn("service_account_id", corpo)
+        self.assertNotIn("workspace_id", corpo)
+
+
+RESPOSTA_GEMINI = {"candidates": [{"content": {"parts": [{"text": json.dumps(AVALIACAO_OK)}]}}]}
+
+
+class ProvedorGemini(unittest.TestCase):
+    def setUp(self):
+        ia.limpar_cache()
+        self.addCleanup(ia.limpar_cache)
+        self.esperas = []
+        p = mock.patch.object(gemini, "_dormir", self.esperas.append)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def avaliar(self, falso, env=None, provedor="gemini"):
+        env = {"GEMINI_API_KEY": "chave-gemini"} if env is None else env
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch("urllib.request.urlopen", falso):
+            return ia.avaliar(projeto(), PERFIL, "gemini-x", provedor=provedor)
+
+    def test_monta_a_requisicao_e_le_a_resposta(self):
+        reqs = []
+
+        def falso(req, timeout=None):
+            reqs.append(req)
+            return Resposta(RESPOSTA_GEMINI)
+
+        self.assertEqual(self.avaliar(falso)["nota"], 8)
+        req = reqs[0]
+        self.assertEqual(req.full_url, "https://generativelanguage.googleapis.com/v1beta/models/gemini-x:generateContent")
+        self.assertEqual(req.headers["X-goog-api-key"], "chave-gemini")
+        self.assertNotIn("chave-gemini", req.full_url)  # chave só no cabeçalho
+        corpo = json.loads(req.data)
+        self.assertEqual(corpo["generationConfig"]["responseMimeType"], "application/json")
+        self.assertIn("<projeto>", corpo["contents"][0]["parts"][0]["text"])
+
+    def test_prompt_leva_propostas_regua_e_restricao_de_tecnologias(self):
+        reqs = []
+
+        def falso(req, timeout=None):
+            reqs.append(json.loads(req.data)["contents"][0]["parts"][0]["text"])
+            return Resposta(RESPOSTA_GEMINI)
+
+        pr = projeto(meta={**projeto()["meta"], "propostas": 176})
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k"}, clear=True), \
+                mock.patch("urllib.request.urlopen", falso):
+            ia.avaliar(pr, PERFIL, "m", provedor="gemini")
+        prompt = reqs[0]
+        self.assertIn("Propostas já enviadas: 176", prompt)
+        self.assertIn("Habilidades: python, r", prompt)
+        self.assertIn("ESTRITA", prompt)
+        self.assertIn("SOMENTE tecnologias da lista de habilidades", prompt)
+        # o desconto por concorrência é feito uma vez só, no código: o modelo não pode descontar também
+        self.assertIn("NÃO considere\n  o número de propostas", prompt)
+
+    def test_ignora_partes_de_raciocinio(self):
+        dados = {"candidates": [{"content": {"parts": [{"text": "pensando...", "thought": True},
+                                                          {"text": json.dumps(AVALIACAO_OK)}]}}]}
+        self.assertEqual(self.avaliar(lambda r, timeout=None: Resposta(dados))["nota"], 8)
+
+    def test_extrair_descarta_o_raciocinio_e_junta_so_a_resposta(self):
+        dados = {"candidates": [{"content": {"parts": [{"text": "pensando", "thought": True},
+                                                          {"text": "A"}, {"text": "B"}]}}]}
+        self.assertEqual(gemini._extrair(dados), "AB")
+
+    def test_resposta_sem_candidatos_nem_feedback_diz_nenhum(self):
+        with self.assertLogs("agente99.gemini", "WARNING") as cap:
+            self.assertIsNone(gemini._extrair({}))
+        self.assertIn("bloqueio: nenhum", "\n".join(cap.output))
+
+    def test_sem_chave_nao_chama_a_rede(self):
+        with mock.patch("urllib.request.urlopen") as u:
+            self.assertIsNone(self.avaliar(u, env={}))
+            u.assert_not_called()
+
+    def test_espaca_as_chamadas_para_respeitar_15_por_minuto(self):
+        falso = lambda r, timeout=None: Resposta(RESPOSTA_GEMINI)
+        self.avaliar(falso)
+        self.avaliar(falso)
+        self.assertEqual(len(self.esperas), 1)  # a primeira não espera; a segunda sim
+        self.assertTrue(0 < self.esperas[0] <= gemini.INTERVALO_S)
+
+    def test_429_espera_e_tenta_de_novo(self):
+        import urllib.error
+        chamadas = []
+
+        def falso(req, timeout=None):
+            chamadas.append(1)
+            if len(chamadas) == 1:
+                raise urllib.error.HTTPError(req.full_url, 429, "limite", {}, None)
+            return Resposta(RESPOSTA_GEMINI)
+
+        self.assertEqual(self.avaliar(falso)["nota"], 8)
+        self.assertEqual(len(chamadas), 2)
+        self.assertIn(gemini.ESPERA_429_S, self.esperas)
+
+    def test_cota_esgotada_para_de_chamar_ate_o_fim_da_rodada(self):
+        import urllib.error
+        chamadas = []
+
+        def falso(req, timeout=None):
+            chamadas.append(1)
+            raise urllib.error.HTTPError(req.full_url, 429, "cota", {}, None)
+
+        with self.assertLogs("agente99.gemini", "ERROR"):
+            self.assertIsNone(self.avaliar(falso))
+        self.assertEqual(len(chamadas), gemini.TENTATIVAS)
+        self.assertIsNone(self.avaliar(falso))  # rodada seguinte do mesmo processo
+        self.assertEqual(len(chamadas), gemini.TENTATIVAS)  # nenhuma chamada nova
+
+    def test_erro_nao_429_nao_repete(self):
+        import urllib.error
+        chamadas = []
+
+        def falso(req, timeout=None):
+            chamadas.append(1)
+            raise urllib.error.HTTPError(req.full_url, 400, "ruim", {}, None)
+
+        with self.assertLogs("agente99.gemini", "WARNING"):
+            self.assertIsNone(self.avaliar(falso))
+        self.assertEqual(len(chamadas), 1)
+        # um erro comum não pode desligar a IA pelo resto da rodada: só a cota esgotada (429) faz isso
+        with self.assertLogs("agente99.gemini", "WARNING"):
+            self.avaliar(falso)
+        self.assertEqual(len(chamadas), 2)
+
+    def test_resposta_bloqueada_devolve_none(self):
+        dados = {"promptFeedback": {"blockReason": "SAFETY"}}
+        with self.assertLogs("agente99.gemini", "WARNING") as cap:
+            self.assertIsNone(self.avaliar(lambda r, timeout=None: Resposta(dados)))
+        self.assertIn("SAFETY", "\n".join(cap.output))
+
+    def test_chave_nunca_aparece_no_log(self):
+        import urllib.error
+
+        def falso(req, timeout=None):
+            raise urllib.error.HTTPError(req.full_url, 500, "x", {}, None)
+
+        with self.assertLogs("agente99.gemini", "WARNING") as cap:
+            self.avaliar(falso)
+        self.assertNotIn("chave-gemini", "\n".join(cap.output))
+
+    def test_provedor_gemini_nao_toca_na_anthropic_e_vice_versa(self):
+        chamadas = []
+
+        def falso(req, timeout=None):
+            chamadas.append(req.full_url)
+            return Resposta(RESPOSTA_GEMINI if "generativelanguage" in req.full_url else RESPOSTA_IA)
+
+        env = {"GEMINI_API_KEY": "g", "ANTHROPIC_API_KEY": "a"}
+        self.avaliar(falso, env=env, provedor="gemini")
+        self.assertTrue(all("generativelanguage" in u for u in chamadas))
+        chamadas.clear()
+        self.avaliar(falso, env=env, provedor="anthropic")
+        self.assertTrue(all("anthropic.com" in u for u in chamadas))
+
+    def test_app_repassa_o_provedor_da_config(self):
+        cfg = config.PADROES | {"perfil": PERFIL, "ia": {"ativa": True, "provedor": "gemini", "modelo": "m",
+                                                           "max_avaliacoes": 1}}
+        with mock.patch.object(app.ia, "avaliar", return_value=None) as av:
+            app._avaliar(projeto(texto="x"), cfg, True)
+        self.assertEqual(av.call_args.kwargs["provedor"], "gemini")
+
+
+class ProvedorConfig(unittest.TestCase):
+    def base(self, **ia_):
+        return {**config.PADROES, "url_listagem": "https://s/projects?q={termo}&page={pagina}",
+                "perfil": dict(PERFIL), "ia": {**config.PADROES["ia"], **ia_}}
+
+    def test_padrao_continua_anthropic(self):
+        self.assertEqual(config.PADROES["ia"]["provedor"], "anthropic")
+
+    def test_provedor_desconhecido_e_rejeitado(self):
+        with self.assertRaises(config.ConfigError):
+            config.validar(self.base(provedor="openai"))
+
+    def test_gemini_e_aceito(self):
+        config.validar(self.base(provedor="gemini", modelo="gemini-3.5-flash-lite"))
+
+    def test_modelo_vazio_e_rejeitado(self):
+        with self.assertRaises(config.ConfigError):
+            config.validar(self.base(modelo=" "))
+
+
 class Telegram(unittest.TestCase):
     def test_mensagem_escapa_html_do_projeto(self):
         p = projeto(titulo="<b>x</b>", pontos=3, orcamento=100, proposta="<script>", avaliacao=None)
@@ -346,7 +707,7 @@ class Alerta(unittest.TestCase):
                       "max_por_rodada": 5}}
 
     def test_nota_ia_decide_quando_existe(self):
-        p = projeto(pontos=99, avaliacao={"nota": 5})
+        p = projeto(pontos=99, avaliacao={"nota": 5, "nota_final": 5, "penalidade": 0})
         self.assertFalse(app.merece_alerta(p, self.CFG, time.time()))
 
     def test_sem_ia_usa_pontos(self):
@@ -395,6 +756,17 @@ class Banco(unittest.TestCase):
 
 
 class Relatorio(unittest.TestCase):
+    def test_card_mostra_nota_com_desconto_e_avisos_de_revisao(self):
+        ia_ = {"nota": 9, "nota_final": 6, "penalidade": 3, "resumo": "r", "riscos": ["Revisar: x"],
+               "prazo_dias": 5}
+        p = projeto(titulo="T", pontos=2, motivos=[], orcamento=100, proposta="p", avaliacao=ia_)
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "r.html"
+            relatorio.gerar([p], f)
+            doc = f.read_text(encoding="utf-8")
+        self.assertIn("IA 6/10 (9 - 3 de concorrência)", doc)
+        self.assertIn("Revisar: x", doc)
+
     def test_escapa_conteudo_do_projeto(self):
         p = projeto(titulo="<img src=x onerror=1>", pontos=1, motivos=[], orcamento=100,
                     proposta="</textarea><script>", avaliacao=None)

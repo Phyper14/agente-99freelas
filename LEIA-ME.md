@@ -4,7 +4,10 @@ Busca projetos novos, dá nota conforme o seu perfil, avalia com IA, sugere orç
 
 ## Como usar
 1. Edite `config.json`: nome, apresentação (só coisas reais), habilidades com peso, valor/hora, palavras de busca.
-2. (Opcional) IA: `export ANTHROPIC_API_KEY=...`. Sem a chave, usa pontuação por palavras-chave e um modelo de texto.
+2. (Opcional) IA, em `ia.provedor` do `config.json`:
+   - `gemini` (plano gratuito do Google AI Studio): `export GEMINI_API_KEY=...` e `"modelo": "gemini-3.5-flash-lite"`. No plano gratuito o limite é por projeto e por modelo (confira a página *Limite de taxa* do AI Studio; em 2026-12 eram 15 req/min e 500 req/dia nesse modelo). O agente espaça as chamadas em 4,5 s, espera e repete no erro 429 e desiste da IA na rodada se a cota diária acabar. **Crie um projeto novo no AI Studio só para o agente**, para não dividir a cota com outros usos. No plano gratuito o Google pode usar o conteúdo enviado para melhorar seus produtos: confira os termos antes; o agente envia o texto público do projeto e a apresentação do seu perfil.
+   - `anthropic`: `export ANTHROPIC_API_KEY=...` ou a federação de identidade (veja Actions). Exige créditos na conta da API.
+   Sem IA configurada, o agente usa pontuação por palavras-chave e um modelo de texto.
 3. (Opcional) Telegram: crie um bot com o @BotFather e exporte `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`. Segredos ficam só no ambiente, nunca no `config.json`.
 4. Rode `python3 agente.py` e abra `relatorio.html`.
 5. Em loop, a cada 30 min: `python3 agente.py --loop 30` (Ctrl+C encerra com calma).
@@ -37,7 +40,10 @@ Quando o cookie expira, o agente avisa no Telegram (no máximo uma vez por dia):
 **Nada pessoal fica neste repositório.** O `config.json` (perfil, habilidades, valor/hora) é gitignored; o repositório traz só o `config.exemplo.json`. No Actions, o perfil vem de um segundo repositório **privado**, lido com um token fine-grained:
 1. Crie o repositório privado (ex.: `agente-99freelas-config`) com o seu `config.json`.
 2. GitHub > Settings > Developer settings > Fine-grained tokens > Generate: *Repository access* = só o repositório de configuração; *Permissions* > Contents = **Read-only**; defina uma validade (máx. 1 ano) e anote para renovar.
-3. Secrets do repositório público (Settings > Secrets and variables > Actions): `CONFIG_REPO` (`dono/agente-99freelas-config`), `CONFIG_TOKEN`, `NN_COOKIE`, `ANTHROPIC_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`.
+3. Secrets do repositório público (Settings > Secrets and variables > Actions): `CONFIG_REPO` (`dono/agente-99freelas-config`), `CONFIG_TOKEN`, `NN_COOKIE`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` e **uma** destas opções para a IA (`ia.provedor` no `config.json` privado define qual é usada):
+- **Gemini (gratuito):** `GEMINI_API_KEY`.
+- **Federação de identidade (recomendado, sem chave de longa duração):** `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID`, `ANTHROPIC_WORKSPACE_ID`. No Console: Settings > Workload identity > Connect workload > GitHub Actions. A regra deve casar só `repo:SEU_USUARIO/agente-99freelas` na branch `refs/heads/main` e o workspace deve ter limite de gasto. O workflow já tem `id-token: write`; o agente troca o token do GitHub por um da Anthropic a cada rodada.
+- **Chave de API:** `ANTHROPIC_API_KEY` (tem prioridade se as duas existirem).
 
 Por ser público:
 - Os logs do Actions são visíveis a todos, então no CI o agente não registra títulos nem notas dos projetos. Também **não há artefato do relatório**: as propostas só chegam pelo Telegram.
@@ -49,7 +55,9 @@ Por ser público:
 ## Como decide
 - Palavras-chave dão a pontuação inicial (`nota_minima` filtra).
 - A IA lê os melhores (até `ia.max_avaliacoes` por rodada), dá nota 0-10, aponta riscos e escreve a proposta.
-- Alerta no Telegram se a nota da IA >= `alerta.nota_ia_minima` (ou, sem IA, pontos >= `pontos_minimos`), o projeto tem menos de `idade_max_horas` e não passou de `max_por_rodada` alertas.
+- A IA usa uma régua estrita (9-10 é raro) e, no código, a nota perde pontos pela concorrência: -1 a partir de 25 propostas já enviadas, -2 a partir de 50 e -3 a partir de 100 (`pontuacao.FAIXAS_CONCORRENCIA`). O relatório e o Telegram mostram a conta, por exemplo "6/10 (9 - 3 de concorrência)".
+- Se a proposta tiver afirmações como "total experiência" ou "especialista", entra um aviso "Revisar" nos riscos. A IA só pode citar como experiência o que está nas suas habilidades, mas leia cada proposta antes de enviar.
+- Alerta no Telegram se a nota final da IA (já com o desconto) >= `alerta.nota_ia_minima` (ou, sem IA, pontos >= `pontos_minimos`), o projeto tem menos de `idade_max_horas` e não passou de `max_por_rodada` alertas.
 
 ## Testes
 `python3 -m unittest discover -s tests -t .`
