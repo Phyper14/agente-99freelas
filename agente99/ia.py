@@ -8,7 +8,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import gemini
+from . import codex, gemini
 
 log = logging.getLogger("agente99.ia")
 API = "https://api.anthropic.com/v1/messages"
@@ -107,6 +107,7 @@ def validar_avaliacao(d):
 def limpar_cache():
     _cache.update(token=None, expira=0.0)
     gemini.limpar()
+    codex.limpar()
 
 
 def _ids_federacao():
@@ -185,7 +186,7 @@ def _texto_anthropic(prompt, modelo, timeout):
         return None
 
 
-def avaliar(pr, perfil, modelo, timeout=60, provedor="anthropic"):
+def avaliar(pr, perfil, modelo, timeout=60, provedor="anthropic", modelo_codex=""):
     prompt = PROMPT.format(
         nome=perfil["nome"], apresentacao=perfil["apresentacao"],
         habilidades=", ".join(perfil["habilidades"]), valor_hora=perfil.get("valor_hora", 50),
@@ -194,6 +195,8 @@ def avaliar(pr, perfil, modelo, timeout=60, provedor="anthropic"):
     )
     if provedor == "gemini":
         texto = gemini.texto(prompt, modelo, timeout)
+    elif provedor == "codex":
+        texto = codex.texto(prompt, modelo_codex)  # tem o próprio timeout, bem maior que o das APIs
     else:
         texto = _texto_anthropic(prompt, modelo, timeout)
     if texto is None:

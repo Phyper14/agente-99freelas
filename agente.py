@@ -34,6 +34,8 @@ def main(argv=None, base=BASE):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--paginas", type=int)
     ap.add_argument("--sem-ia", action="store_true")
+    ap.add_argument("--ia", choices=sorted(config.PROVEDORES_IA),
+                    help="provedor de IA desta execução (sobrepõe o config.json); codex só funciona localmente")
     ap.add_argument("--sem-alerta", action="store_true")
     ap.add_argument("--arquivo")
     ap.add_argument("--config", help="caminho do config.json (padrão: config.json ao lado do agente)")
@@ -53,6 +55,8 @@ def main(argv=None, base=BASE):
         logging.error("config inválida: %s", e)
         return 2
 
+    if args.ia:
+        cfg["ia"] = {**cfg["ia"], "provedor": args.ia}  # cópia: cfg["ia"] pode ser o dicionário de padrões
     parar = threading.Event()
     if args.verificar_sessao:
         return app.verificar_sessao(cfg, parar)
