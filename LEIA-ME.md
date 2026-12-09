@@ -59,6 +59,15 @@ Por ser público:
 - Se a proposta tiver afirmações como "total experiência" ou "especialista", entra um aviso "Revisar" nos riscos. A IA só pode citar como experiência o que está nas suas habilidades, mas leia cada proposta antes de enviar.
 - Alerta no Telegram se a nota final da IA (já com o desconto) >= `alerta.nota_ia_minima` (ou, sem IA, pontos >= `pontos_minimos`), o projeto tem menos de `idade_max_horas` e não passou de `max_por_rodada` alertas.
 
+## Ver o que o agente viu (relatório no Telegram)
+
+O repositório é público, então o relatório com títulos e propostas nunca vai para o log nem para artefatos do Actions: ele só chega ao seu Telegram.
+
+- Uma vez por dia o `relatorio.html` é enviado como arquivo (`alerta.relatorio_diario`: `false` desliga).
+- Sob demanda: Actions > agente > Run workflow > marque "Envia o relatório desta rodada", ou `python3 agente.py --enviar-relatorio`.
+- Cada projeto traz a idade e o motivo de ter ou não alertado (por exemplo "publicado há 5 h · sem alerta: nota 5 < 6").
+- O log do Actions mostra só contagens: `notas finais da IA: 6×1, 5×3, 0×2`.
+
 ## Testes
 `python3 -m unittest discover -s tests -t .`
 

@@ -1,9 +1,11 @@
+import io
 import json
 import os
 import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -809,6 +811,187 @@ class LinhaDeComando(unittest.TestCase):
             (Path(d) / "config.json").write_text(self.cfg_json())
             code = self.main()(["--arquivo", str(FIXTURE), "--sem-ia", "--sem-alerta"], base=Path(d))
             self.assertEqual(code, 0)
+
+
+class ResumoDasNotas(unittest.TestCase):
+    def test_conta_por_nota_final_da_maior_para_a_menor(self):
+        ps = [{"avaliacao": {"nota_final": n}} for n in (5, 6, 5, 0, 5)]
+        self.assertEqual(app.resumo_das_notas(ps), "6×1, 5×3, 0×1")
+
+    def test_ignora_projetos_sem_avaliacao_e_fica_vazio_sem_ia(self):
+        self.assertEqual(app.resumo_das_notas([{"avaliacao": None}, {"avaliacao": {"nota_final": 4}}]), "4×1")
+        self.assertEqual(app.resumo_das_notas([{"avaliacao": None}]), "")
+
+    def test_log_da_rodada_traz_as_notas_sem_titulos(self):
+        ps = {p["id"]: p for p in extrair_projetos(FIXTURE.read_text(encoding="utf-8"))}
+        cfg = config.PADROES | {"nota_minima": -99, "perfil": {**PERFIL, "habilidades": {"carta": 3}},
+                                "alerta": {**config.PADROES["alerta"], "ativo": False}}
+        args = mock.Mock(arquivo=None, paginas=None, sem_ia=False, sem_alerta=True)
+
+        def avaliar(p, c, u):
+            p["avaliacao"] = {"nota_final": 6, "nota": 6, "penalidade": 0, "valor": 0, "proposta": "x",
+                              "resumo": "", "riscos": [], "prazo_dias": 5}
+            p["proposta"], p["orcamento"] = "x", 300
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}, clear=True), \
+                mock.patch.object(app, "coletar", return_value=ps), \
+                mock.patch.object(app, "_ids_a_ignorar", return_value=set()), \
+                mock.patch.object(app, "_avaliar", side_effect=avaliar), \
+                self.assertLogs("agente99", "INFO") as cap:
+            app.rodar(cfg, args, Path(d), threading.Event())
+        saida = "\n".join(cap.output)
+        self.assertRegex(saida, r"notas finais da IA: 6×\d+")
+        self.assertNotIn("Redação", saida)
+
+
+class SituacaoDoAlerta(unittest.TestCase):
+    AGORA = 1_000_000_000
+    CFG = {"alerta": {**config.PADROES["alerta"], "nota_ia_minima": 6, "pontos_minimos": 8, "idade_max_horas": 72}}
+
+    def _pr(self, horas=5, nota=None, pontos=3, id="1"):
+        av = ({"nota": nota, "nota_final": nota, "penalidade": 0, "resumo": "", "riscos": [], "prazo_dias": None}
+              if nota is not None else None)
+        return {"id": id, "avaliacao": av, "pontos": pontos, "publicado_em": self.AGORA - horas * 3600}
+
+    def _s(self, pr, enviados=()):
+        return app.situacao_do_alerta(pr, self.CFG, self.AGORA, set(enviados))
+
+    def test_alertado(self):
+        self.assertEqual(self._s(self._pr(nota=7), {"1"}), "publicado há 5 h · alerta enviado")
+
+    def test_antigo_demais(self):
+        self.assertEqual(self._s(self._pr(horas=130, nota=9)), "publicado há 130 h · sem alerta: mais de 72 h")
+
+    def test_nota_abaixo_do_minimo(self):
+        self.assertEqual(self._s(self._pr(nota=5)), "publicado há 5 h · sem alerta: nota 5 < 6")
+
+    def test_sem_ia_usa_pontos(self):
+        self.assertIn("sem alerta: 3 pts < 8", self._s(self._pr(nota=None, pontos=3)))
+
+    def test_bom_mas_nao_enviado_nao_afirma_motivo_falso(self):
+        self.assertIn("não enviado", self._s(self._pr(nota=8)))
+
+    def test_sem_data_nao_inventa_idade(self):
+        pr = self._pr(nota=5); pr["publicado_em"] = None
+        self.assertEqual(self._s(pr), "sem alerta: nota 5 < 6")
+
+    def test_card_mostra_a_situacao(self):
+        pr = {**self._pr(nota=5), "situacao": "publicado há 5 h · sem alerta: nota 5 < 6", "titulo": "t", "url": "u",
+              "motivos": [], "meta": {"propostas": 1}, "descricao": "", "orcamento": 300, "proposta": "p"}
+        self.assertIn("sem alerta: nota 5 &lt; 6", relatorio._card(pr))
+
+
+class EnviarArquivo(unittest.TestCase):
+    ENV = {"TELEGRAM_BOT_TOKEN": "123456:SEGREDO", "TELEGRAM_CHAT_ID": "42"}
+
+    def _enviar(self, erro=None):
+        capturado = {}
+
+        def falso(req, timeout):
+            capturado["req"] = req
+            if erro:
+                raise erro
+            return io.BytesIO(b'{"ok": true}')
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, self.ENV, clear=True), \
+                mock.patch("urllib.request.urlopen", side_effect=falso):
+            f = Path(d) / "relatorio.html"
+            f.write_text("<html>CONTEUDO-DO-RELATORIO</html>", encoding="utf-8")
+            ok = telegram.enviar_arquivo(f, "legenda teste")
+        return ok, capturado.get("req")
+
+    def test_envia_multipart_com_o_arquivo_e_o_chat(self):
+        ok, req = self._enviar()
+        self.assertTrue(ok)
+        self.assertTrue(req.full_url.endswith("/sendDocument"))
+        self.assertTrue(req.get_header("Content-type").startswith("multipart/form-data; boundary="))
+        corpo = req.data.decode()
+        for esperado in ('name="chat_id"\r\n\r\n42', "legenda teste", 'filename="relatorio.html"', "CONTEUDO-DO-RELATORIO"):
+            self.assertIn(esperado, corpo)
+
+    def test_sem_credenciais_nao_chama_a_rede(self):
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch("urllib.request.urlopen") as u:
+            self.assertFalse(telegram.enviar_arquivo("x.html", "l"))
+            u.assert_not_called()
+
+    def test_recusa_devolve_false_e_o_token_nao_vai_para_o_log(self):
+        erro = urllib.error.HTTPError("https://api.telegram.org/bot123456:SEGREDO/sendDocument", 400, "x", {}, None)
+        with self.assertLogs("agente99.telegram", "ERROR") as cap:
+            ok, _ = self._enviar(erro=erro)
+        self.assertFalse(ok)
+        self.assertIn("HTTP 400", "\n".join(cap.output))
+        self.assertNotIn("SEGREDO", "\n".join(cap.output))
+
+
+class EnviarRelatorio(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.db = banco.abrir(Path(self._tmp.name) / "v.db")
+        self.addCleanup(self.db.close)
+        self.cfg = config.PADROES
+        self.args = mock.Mock(arquivo=None, sem_alerta=False, enviar_relatorio=False)
+
+    def _rodar(self, args=None, cfg=None, configurado=True):
+        with mock.patch.object(telegram, "configurado", return_value=configurado), \
+                mock.patch.object(telegram, "enviar_arquivo", return_value=True) as e:
+            app._enviar_relatorio(self.db, cfg or self.cfg, args or self.args, "r.html")
+        return e.call_count
+
+    def test_envia_uma_vez_por_dia(self):
+        self.assertEqual(self._rodar(), 1)
+        self.assertEqual(self._rodar(), 0)
+
+    def test_pedido_explicito_envia_mesmo_depois_do_diario(self):
+        self._rodar()
+        self.args.enviar_relatorio = True
+        self.assertEqual(self._rodar(), 1)
+
+    def test_diario_pode_ser_desligado(self):
+        cfg = {**self.cfg, "alerta": {**self.cfg["alerta"], "relatorio_diario": False}}
+        self.assertEqual(self._rodar(cfg=cfg), 0)
+
+    def test_nao_envia_sem_telegram_sem_alerta_ou_com_arquivo(self):
+        self.assertEqual(self._rodar(configurado=False), 0)
+        self.args.sem_alerta = True
+        self.assertEqual(self._rodar(), 0)
+        self.args.sem_alerta, self.args.arquivo = False, "pagina.html"
+        self.assertEqual(self._rodar(), 0)
+
+
+class RodadaComRelatorio(unittest.TestCase):
+    def test_relatorio_enviado_ja_traz_a_situacao_de_cada_projeto(self):
+        ps = {p["id"]: p for p in extrair_projetos(FIXTURE.read_text(encoding="utf-8"))}
+        cfg = config.PADROES | {"nota_minima": -99, "perfil": {**PERFIL, "habilidades": {"carta": 3}}}
+        args = mock.Mock(arquivo=None, paginas=None, sem_ia=True, sem_alerta=False, enviar_relatorio=False)
+        enviado = {}
+
+        def captura(caminho, legenda):
+            enviado["doc"] = Path(caminho).read_text(encoding="utf-8")
+            return True
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(app, "coletar", return_value=ps), \
+                mock.patch.object(app, "_ids_a_ignorar", return_value=set()), \
+                mock.patch.object(telegram, "configurado", return_value=True), \
+                mock.patch.object(telegram, "enviar", return_value=False), \
+                mock.patch.object(telegram, "enviar_arquivo", side_effect=captura):
+            app.rodar(cfg, args, Path(d), threading.Event())
+        self.assertIn("sem alerta:", enviado["doc"])
+
+    def test_projeto_alertado_aparece_como_alerta_enviado(self):
+        ps = {p["id"]: p for p in extrair_projetos(FIXTURE.read_text(encoding="utf-8"))}
+        cfg = config.PADROES | {"nota_minima": -99, "perfil": {**PERFIL, "habilidades": {"carta": 3}},
+                                "alerta": {**config.PADROES["alerta"], "pontos_minimos": -99,
+                                           "idade_max_horas": 10**9, "relatorio_diario": False}}
+        args = mock.Mock(arquivo=None, paginas=None, sem_ia=True, sem_alerta=False, enviar_relatorio=True)
+        enviado = {}
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(app, "coletar", return_value=ps), \
+                mock.patch.object(app, "_ids_a_ignorar", return_value=set()), \
+                mock.patch.object(telegram, "configurado", return_value=True), \
+                mock.patch.object(telegram, "enviar", return_value=True), \
+                mock.patch.object(telegram, "enviar_arquivo",
+                                  side_effect=lambda c, l: enviado.update(doc=Path(c).read_text(encoding="utf-8")) or True):
+            app.rodar(cfg, args, Path(d), threading.Event())
+        self.assertIn("alerta enviado", enviado["doc"])
 
 
 class TestarTelegram(unittest.TestCase):

@@ -28,6 +28,7 @@ def _card(pr):
         extras.append(f"propostas: {pr['meta']['propostas']}")
     if pr.get("valor_cliente"):
         extras.append(f"cliente cita R$ {pr['valor_cliente']:.0f}")
+    situacao = f"<p class='meta'><b>{e(pr['situacao'])}</b></p>" if pr.get("situacao") else ""
     resumo = f"<p class='desc'><b>Resumo:</b> {e(ia['resumo'])}</p>" if ia and ia["resumo"] else ""
     riscos = f"<p class='risco'>⚠ {e('; '.join(ia['riscos']))}</p>" if ia and ia["riscos"] else ""
     prazo = f" · prazo {ia['prazo_dias']} dias" if ia and ia["prazo_dias"] else ""
@@ -36,7 +37,7 @@ def _card(pr):
   <h2><a href="{e(pr['url'])}" target="_blank" rel="noopener noreferrer">{e(pr['titulo'])}</a>
       <span class="pts">{selo}</span></h2>
   <p class="meta">{e(' · '.join(pr['motivos'] + extras))}</p>
-  {resumo}{riscos}
+  {situacao}{resumo}{riscos}
   <p class="desc">{e(pr['descricao'][:500])}</p>
   <h3>Orçamento sugerido: R$ {pr['orcamento']:.0f}{prazo}</h3>
   <textarea rows="9" onclick="this.select()">{e(pr['proposta'])}</textarea>
