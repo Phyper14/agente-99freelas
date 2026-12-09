@@ -22,7 +22,7 @@ def _avaliar(pr, cfg, usar_ia):
     # precisa voltar na próxima rodada em vez de ser dado como visto.
     pr["ia_falhou"] = bool(usar_ia and not av)
     if av:
-        aplicar_concorrencia(av, pr["meta"]["propostas"])
+        aplicar_concorrencia(av, pr["meta"]["propostas"], cfg["concorrencia"]["valor_alto"])
         if av["valor"] and av["valor"] >= perfil.get("minimo", 30):
             pr["orcamento"] = round(av["valor"], -1) or av["valor"]
         pr["proposta"] = av["proposta"]
@@ -114,6 +114,7 @@ def rodar(cfg, args, base, parar):
         if bons:
             relatorio.gerar(bons, base / "relatorio.html", agora)
             _enviar_relatorio(db, cfg, args, base / "relatorio.html")
+            _enviar_sem_nota(db, cfg, args, [p for p in bons if p.get("ia_falhou")], base / "sem-nota.md")
         if not args.arquivo:
             for p in novos:
                 if p.get("ia_falhou"):
@@ -152,6 +153,17 @@ def _enviar_relatorio(db, cfg, args, caminho):
     if pedido or (cfg["alerta"]["relatorio_diario"] and banco.pode_avisar(db, "relatorio_diario", 24 * 3600)):
         if telegram.enviar_arquivo(caminho, "Relatório do agente 99freelas"):
             log.info("relatório enviado ao Telegram")
+
+
+def _enviar_sem_nota(db, cfg, args, falhos, caminho):
+    """Os projetos que a IA não avaliou vão, com o texto completo, ao seu Telegram: no máximo a cada 6 h."""
+    if not falhos or args.arquivo or args.sem_alerta or not cfg["alerta"]["ativo"] or not telegram.configurado():
+        return
+    if not (args.enviar_relatorio is True or banco.pode_avisar(db, "sem_nota", 6 * 3600)):
+        return
+    caminho.write_text(relatorio.sem_nota_md(falhos, cfg["perfil"]), encoding="utf-8")
+    if telegram.enviar_arquivo(caminho, f"{len(falhos)} projeto(s) sem nota da IA: cole o arquivo numa conversa para avaliar"):
+        log.info("projetos sem nota enviados ao Telegram (%d)", len(falhos))
 
 
 def _ids_a_ignorar(cfg, args, parar):

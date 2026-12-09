@@ -67,8 +67,15 @@ def penalidade_concorrencia(propostas):
     return next((pen for limite, pen in FAIXAS_CONCORRENCIA if propostas >= limite), 0)
 
 
-def aplicar_concorrencia(avaliacao, propostas):
-    """Preenche penalidade e nota_final (nunca abaixo de 0) na avaliação da IA."""
-    avaliacao["penalidade"] = penalidade_concorrencia(propostas)
+def aplicar_concorrencia(avaliacao, propostas, valor_alto=0):
+    """Preenche penalidade e nota_final (nunca abaixo de 0) na avaliação da IA.
+
+    Projeto de valor alto atrai propostas genéricas em massa, e uma proposta específica ainda se destaca:
+    a partir de `valor_alto` (R$) a penalidade cai um nível. 0 desliga o alívio."""
+    penalidade = penalidade_concorrencia(propostas)
+    valor = avaliacao.get("valor")
+    if valor_alto and valor and valor >= valor_alto:
+        penalidade = max(0, penalidade - 1)
+    avaliacao["penalidade"] = penalidade
     avaliacao["nota_final"] = max(0, avaliacao["nota"] - avaliacao["penalidade"])
     return avaliacao

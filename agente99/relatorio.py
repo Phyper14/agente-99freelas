@@ -170,6 +170,25 @@ def gerar(itens, caminho, agora=None):
     Path(caminho).write_text(doc, encoding="utf-8")
 
 
+def sem_nota_md(itens, perfil):
+    """Texto completo dos projetos que a IA não avaliou, pronto para colar numa conversa com um assistente."""
+    habilidades = ", ".join(perfil["habilidades"])
+    partes = [
+        "# Projetos do 99freelas sem nota da IA\n",
+        "Avalie cada projeto de 0 a 10 para o perfil abaixo, aponte riscos, o valor e o prazo que você "
+        "cobraria, e escreva uma proposta curta e específica (sem inventar experiência).\n",
+        f"**Perfil:** {perfil['apresentacao']}\n",
+        f"**Habilidades:** {habilidades}. Valor/hora: R$ {perfil.get('valor_hora', 0)}.\n",
+    ]
+    for pr in itens:
+        meta = pr["meta"]
+        partes.append(
+            f"---\n\n## {pr['titulo']}\n\n- Link: {pr['url']}\n- Propostas: {meta['propostas']} · "
+            f"Interessados: {meta['interessados']} · {meta['categoria']} · {meta['nivel']}\n"
+            f"- Pontos por palavra-chave: {pr['pontos']}\n\n{pr['descricao']}\n")
+    return "\n".join(partes)
+
+
 def proposta_modelo(pr, perfil, valor):
     # O .replace vale só para o número: literais vizinhos viram uma string única e trocariam também
     # as vírgulas do texto da apresentação.

@@ -10,6 +10,8 @@ PADROES = {
     "pausa_segundos": 3,
     "nota_minima": 3,
     "max_propostas": 15,
+    "max_requisicoes": 40,  # teto de páginas baixadas por rodada: o site bloqueia (429) quem exagera
+    "concorrencia": {"valor_alto": 1000},  # projeto a partir deste valor (R$) perde um nível de penalidade; 0 desliga
     "ia": {"ativa": True, "provedor": "anthropic", "modelo": "claude-sonnet-5-5", "max_avaliacoes": 15},
     "alerta": {"ativo": True, "nota_ia_minima": 7, "pontos_minimos": 8, "idade_max_horas": 72, "max_por_rodada": 5,
                "relatorio_diario": True},
@@ -54,6 +56,11 @@ def validar(cfg):
         raise ConfigError("ia.modelo obrigatório")
     if not isinstance(cfg["paginas"], int) or cfg["paginas"] < 1:
         raise ConfigError("paginas deve ser inteiro >= 1")
+    if not isinstance(cfg["max_requisicoes"], int) or cfg["max_requisicoes"] < 1:
+        raise ConfigError("max_requisicoes deve ser inteiro >= 1")
+    valor_alto = cfg["concorrencia"].get("valor_alto")
+    if isinstance(valor_alto, bool) or not isinstance(valor_alto, (int, float)) or valor_alto < 0:
+        raise ConfigError("concorrencia.valor_alto deve ser número >= 0")
     if cfg["pausa_segundos"] < 1:
         raise ConfigError("pausa_segundos deve ser >= 1 (respeite o site)")
     return cfg
