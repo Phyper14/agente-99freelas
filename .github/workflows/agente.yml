@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write # o agente pede um token OIDC ao GitHub e o troca por um token da Anthropic
 
 concurrency:
   group: agente
@@ -48,7 +49,14 @@ jobs:
         run: python agente.py --paginas 2 --config privado/config.json
         env:
           NN_COOKIE: ${{ secrets.NN_COOKIE }}
+          # Preferência: federação de identidade (sem chave de longa duração). Se ANTHROPIC_API_KEY
+          # existir, ela tem prioridade.
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ secrets.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ secrets.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ secrets.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
 

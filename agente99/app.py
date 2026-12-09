@@ -7,7 +7,7 @@ from pathlib import Path
 from . import banco, ia, relatorio, sessao, telegram
 from .coleta import baixar, coletar, ids_com_filtro
 from .parser import extrair_projetos
-from .pontuacao import pontuar, sugerir_orcamento
+from .pontuacao import aplicar_concorrencia, pontuar, sugerir_orcamento
 
 log = logging.getLogger("agente99")
 
@@ -15,14 +15,21 @@ log = logging.getLogger("agente99")
 def _avaliar(pr, cfg, usar_ia):
     perfil = cfg["perfil"]
     pr["orcamento"] = sugerir_orcamento(pr, perfil)
-    pr["avaliacao"] = ia.avaliar(pr, perfil, cfg["ia"]["modelo"]) if usar_ia else None
+    pr["avaliacao"] = (ia.avaliar(pr, perfil, cfg["ia"]["modelo"], provedor=cfg["ia"]["provedor"])
+                        if usar_ia else None)
     av = pr["avaliacao"]
     if av:
+        aplicar_concorrencia(av, pr["meta"]["propostas"])
         if av["valor"] and av["valor"] >= perfil.get("minimo", 30):
             pr["orcamento"] = round(av["valor"], -1) or av["valor"]
         pr["proposta"] = av["proposta"]
     else:
         pr["proposta"] = relatorio.proposta_modelo(pr, perfil, pr["orcamento"])
+
+
+def _chave_de_ordem(pr):
+    """Nota da IA já descontada a concorrência; sem IA, a pontuação por palavras-chave decide."""
+    return (pr["avaliacao"]["nota_final"] if pr["avaliacao"] else -1, pr["pontos"])
 
 
 def merece_alerta(pr, cfg, agora):
@@ -31,7 +38,7 @@ def merece_alerta(pr, cfg, agora):
     if idade is not None and agora - idade > a["idade_max_horas"] * 3600:
         return False
     if pr["avaliacao"]:
-        return pr["avaliacao"]["nota"] >= a["nota_ia_minima"]
+        return pr["avaliacao"]["nota_final"] >= a["nota_ia_minima"]
     return pr["pontos"] >= a["pontos_minimos"]
 
 
@@ -61,7 +68,7 @@ def rodar(cfg, args, base, parar):
         for i, p in enumerate(bons):
             _avaliar(p, cfg, usar_ia and i < limite_ia)
         # A nota da IA reordena: ela enxerga escopo e risco, que palavra-chave não vê.
-        bons.sort(key=lambda p: (p["avaliacao"]["nota"] if p["avaliacao"] else -1, p["pontos"]), reverse=True)
+        bons.sort(key=_chave_de_ordem, reverse=True)
 
         if bons:
             relatorio.gerar(bons, base / "relatorio.html")

@@ -6,6 +6,8 @@ import os
 import urllib.error
 import urllib.request
 
+from . import relatorio
+
 log = logging.getLogger("agente99.telegram")
 LIMITE = 4000  # a API aceita 4096; margem para as tags
 
@@ -17,7 +19,7 @@ def configurado():
 def montar_mensagem(pr):
     e = html.escape
     ia = pr.get("avaliacao")
-    nota = f"IA {ia['nota']}/10" if ia else f"{pr['pontos']} pts"
+    nota = f"IA {relatorio.nota_texto(ia)}" if ia else f"{pr['pontos']} pts"
     linhas = [f"<b>{e(pr['titulo'])}</b>", f"{nota} · orçamento sugerido R$ {pr['orcamento']:.0f}"]
     if ia and ia["prazo_dias"]:
         linhas[-1] += f" · {ia['prazo_dias']} dias"

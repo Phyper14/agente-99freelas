@@ -40,7 +40,8 @@
   },
   "ia": {
     "ativa": true,
-    "modelo": "claude-sonnet-5-5",
+    "provedor": "gemini",
+    "modelo": "gemini-3.5-flash-lite",
     "max_avaliacoes": 15
   },
   "alerta": {

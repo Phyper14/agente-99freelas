@@ -12,10 +12,17 @@ textarea{width:100%;box-sizing:border-box;font:inherit;padding:.6rem;border:1px 
 """
 
 
+def nota_texto(ia):
+    """'7/10', ou '7/10 (9 - 2 de concorrência)' quando houve desconto."""
+    if ia["penalidade"]:
+        return f"{ia['nota_final']}/10 ({ia['nota']} - {ia['penalidade']} de concorrência)"
+    return f"{ia['nota_final']}/10"
+
+
 def _card(pr):
     e = html.escape
     ia = pr.get("avaliacao")
-    selo = f"IA {ia['nota']}/10 · {pr['pontos']} pts" if ia else f"{pr['pontos']} pts"
+    selo = f"IA {nota_texto(ia)} · {pr['pontos']} pts" if ia else f"{pr['pontos']} pts"
     extras = []
     if pr["meta"]["propostas"] is not None:
         extras.append(f"propostas: {pr['meta']['propostas']}")
