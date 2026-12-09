@@ -171,11 +171,14 @@ def gerar(itens, caminho, agora=None):
 
 
 def proposta_modelo(pr, perfil, valor):
+    # O .replace vale só para o número: literais vizinhos viram uma string única e trocariam também
+    # as vírgulas do texto da apresentação.
+    valor_br = f"{valor:,.0f}".replace(",", ".")
     return (
         f"Olá! Li com atenção o projeto \"{pr['titulo']}\" e consigo te ajudar.\n\n"
         f"{perfil['apresentacao']}\n\n"
         "Para entregar com qualidade, eu faria assim: [descreva em 2 ou 3 passos o que vai fazer]. "
-        f"Prazo estimado: [X dias]. Valor: R$ {valor:,.0f}".replace(",", ".") + ".\n\n"
+        f"Prazo estimado: [X dias]. Valor: R$ {valor_br}.\n\n"
         "Antes de começar, tenho uma pergunta: [pergunta específica sobre o escopo].\n\n"
         f"Abraço,\n{perfil['nome']}"
     )
