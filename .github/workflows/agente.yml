@@ -18,14 +18,15 @@ permissions:
   contents: read
   id-token: write # o agente pede um token OIDC ao GitHub e o troca por um token da Anthropic
 
-concurrency:
-  group: agente
-  cancel-in-progress: false
-
 jobs:
   rodar:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # A trava fica só neste job: a espera do `reagendar` não pode segurar a próxima rodada (nem um
+    # "Run workflow" manual), mas duas rodadas nunca mexem no histórico ao mesmo tempo.
+    concurrency:
+      group: agente
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       # Perfil e preferências ficam num repositório privado (fine-grained token, só leitura de
@@ -102,14 +103,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
-          # Outra rodada já espera na fila (cron de reserva ou disparo manual): ela mantém a corrente,
-          # então não criamos uma segunda e as correntes não se multiplicam.
-          fila=$(gh run list --repo "$REPO" --workflow agente.yml --status queued --json databaseId --jq 'length')
+          # Outra rodada ainda não começou (fila, espera por concorrência): ela é quem mantém a corrente,
+          # então não criamos uma segunda e as correntes não se multiplicam. Rodada em andamento não
+          # conta: duas rodadas terminando juntas se veriam e a corrente morreria.
+          fila=0
+          for estado in queued pending waiting requested; do
+            n=$(gh api "repos/$REPO/actions/workflows/agente.yml/runs?status=$estado&per_page=1" --jq .total_count)
+            fila=$(( fila + n ))
+          done
           if [ "$fila" -gt 0 ]; then
-            echo "já há $fila rodada(s) na fila; não agendo outra"
+            echo "já há $fila rodada(s) esperando para começar; não agendo outra"
             exit 0
           fi
           agora=$(date +%s)
