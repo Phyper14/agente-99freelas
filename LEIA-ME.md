@@ -92,3 +92,7 @@ O repositório é público, então o relatório com títulos e propostas nunca v
 - No terminal, exporte `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID` (e `NN_COOKIE` se usar) antes de rodar.
 - O histórico local (`vistos.db`) é separado do cache do Actions: com os dois ativos você recebe alertas duplicados. Desative um deles (`gh workflow disable agente.yml` pausa o do Actions).
 
+## Escopos curtos
+
+O relatório e o alerta do Telegram destacam "Escopo curto: bom para a primeira avaliação" quando a IA sugere valor e prazo pequenos e a nota final é aceitável: boa chance de fechar rápido e ganhar a primeira avaliação. Regra em `escopo_curto` (padrões: `valor_max` 1500, `prazo_max_dias` 10, `nota_minima` 5; `valor_max` 0 desliga). Sem IA ou sem os dois números, o destaque não aparece.
+

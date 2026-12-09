@@ -11,7 +11,7 @@ from unittest import mock
 
 from agente99 import app, banco, codex, config, gemini, ia, relatorio, sessao, telegram
 from agente99.parser import extrair_projetos
-from agente99.pontuacao import (achar_valores, aplicar_concorrencia, penalidade_concorrencia, pontuar,
+from agente99.pontuacao import (achar_valores, aplicar_concorrencia, escopo_curto, penalidade_concorrencia, pontuar,
                                  sugerir_orcamento)
 
 FIXTURE = Path(__file__).parent / "fixtures" / "listagem_real.html"
@@ -1338,6 +1338,62 @@ class ProvedorCodex(unittest.TestCase):
             self.assertEqual(main(["--config", str(arq), "--ia", "codex"], base=Path(d)), 0)
             self.assertEqual(main(["--config", str(arq)], base=Path(d)), 0)
         self.assertEqual(vistos, ["codex", config.PADROES["ia"]["provedor"]])
+
+
+class EscopoCurto(unittest.TestCase):
+    REGRA = {"valor_max": 1500, "prazo_max_dias": 10, "nota_minima": 5}
+
+    def av(self, **kw):
+        return {"valor": 1000.0, "prazo_dias": 7, "nota_final": 6, **kw}
+
+    def test_limites_sao_inclusivos(self):
+        self.assertTrue(escopo_curto(self.av(valor=1500.0, prazo_dias=10, nota_final=5), self.REGRA))
+        self.assertFalse(escopo_curto(self.av(valor=1501.0), self.REGRA))  # valor acima
+        self.assertFalse(escopo_curto(self.av(prazo_dias=11), self.REGRA))  # prazo acima
+        self.assertFalse(escopo_curto(self.av(nota_final=4), self.REGRA))  # curto, mas fora do seu perfil
+
+    def test_sem_ia_ou_sem_numeros_nao_afirma(self):
+        self.assertFalse(escopo_curto(None, self.REGRA))
+        self.assertFalse(escopo_curto(self.av(valor=None), self.REGRA))
+        self.assertFalse(escopo_curto(self.av(prazo_dias=None), self.REGRA))
+
+    def test_valor_max_zero_desliga(self):
+        self.assertFalse(escopo_curto(self.av(), {**self.REGRA, "valor_max": 0}))
+
+    def test_config_valida_a_regra(self):
+        base = {"nome": "N", "apresentacao": "A", "habilidades": {"go": 1}}
+
+        def cfg(regra):
+            return config.validar(config._mesclar(config.PADROES, {
+                "perfil": base, "url_listagem": "https://x.com/?q={termo}&page={pagina}", "escopo_curto": regra}))
+        self.assertEqual(cfg({"valor_max": 800})["escopo_curto"]["prazo_max_dias"], 10)  # mescla com o padrão
+        for ruim in ({"valor_max": -1}, {"prazo_max_dias": "10"}, {"nota_minima": True}, {"valor": 1}):
+            with self.assertRaises(config.ConfigError, msg=ruim):
+                cfg(ruim)
+
+    def test_avaliar_marca_o_projeto_conforme_a_config(self):
+        av = {"nota": 7, "valor": 900, "prazo_dias": 5, "resumo": "", "riscos": [], "proposta": "t"}
+        for regra, esperado in (({"valor_max": 1500, "prazo_max_dias": 10, "nota_minima": 5}, True),
+                                ({"valor_max": 500, "prazo_max_dias": 10, "nota_minima": 5}, False)):
+            pr = projeto(pontos=5)
+            cfg = config.PADROES | {"perfil": PERFIL, "escopo_curto": regra}
+            with mock.patch.object(app.ia, "avaliar", return_value=dict(av)):
+                app._avaliar(pr, cfg, True)
+            self.assertIs(pr["escopo_curto"], esperado, regra)
+
+    def test_relatorio_e_telegram_mostram_o_destaque(self):
+        pr = projeto(pontos=5, motivos=[], orcamento=900, proposta="p", escopo_curto=True,
+                     avaliacao={"nota": 7, "nota_final": 7, "penalidade": 0, "prazo_dias": 5, "resumo": "r",
+                                "riscos": [], "valor": 900.0, "proposta": "t"})
+        pr["situacao"] = "sem alerta"
+        outro = projeto(id="2", pontos=5, motivos=[], orcamento=300, proposta="p", avaliacao=None, situacao="sem alerta")
+        with tempfile.TemporaryDirectory() as d:
+            relatorio.gerar([pr, outro], Path(d) / "r.html", 0)
+            doc = (Path(d) / "r.html").read_text(encoding="utf-8")
+        self.assertEqual(doc.count("Escopo curto: bom para a primeira avaliação"), 1)  # só no projeto marcado
+        self.assertIn("<dt>Escopo curto</dt><dd>1</dd>", doc)
+        self.assertIn("★ Escopo curto", telegram.montar_mensagem(pr))
+        self.assertNotIn("Escopo curto", telegram.montar_mensagem(outro))
 
 
 class TestarTelegram(unittest.TestCase):

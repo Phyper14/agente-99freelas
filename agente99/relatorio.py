@@ -39,6 +39,7 @@ a{color:var(--link)}
 .chip{display:inline-flex;align-items:center;gap:.3rem;background:var(--baixa-bg);color:var(--baixa);
 border-radius:999px;padding:.15rem .6rem;font-size:.8rem}
 .chip.ok{background:var(--forte-bg);color:var(--forte)}
+.chip.curto{background:var(--media-bg);color:var(--media);font-weight:600}
 .chip svg{width:14px;height:14px;flex:none}
 .desconto{color:var(--suave);font-size:.85rem;margin:.6rem 0 0}
 .texto{margin:.7rem 0 0}
@@ -118,6 +119,8 @@ def _card(pr):
     chips = []
     if pr["meta"]["propostas"] is not None:
         chips.append(f'<li class="chip">{pr["meta"]["propostas"]} propostas</li>')
+    if pr.get("escopo_curto"):
+        chips.append('<li class="chip curto">Escopo curto: bom para a primeira avaliação</li>')
     if pr.get("situacao"):
         ok = pr.get("alertado")
         chips.append(f'<li class="chip{" ok" if ok else ""}">{ICONE_OK if ok else ICONE_INFO}{e(pr["situacao"])}</li>')
@@ -149,8 +152,10 @@ def _resumo(itens):
     com_ia = [p["avaliacao"]["nota_final"] for p in itens if p.get("avaliacao")]
     melhor = f"{max(com_ia)}/10" if com_ia else "—"
     alertados = sum(1 for p in itens if p.get("alertado"))
+    curtos = sum(1 for p in itens if p.get("escopo_curto"))
     return (f'<dl class="resumo"><div><dt>Projetos</dt><dd>{len(itens)}</dd></div>'
             f'<div><dt>Alertados</dt><dd>{alertados}</dd></div>'
+            f'<div><dt>Escopo curto</dt><dd>{curtos}</dd></div>'
             f'<div><dt>Melhor nota</dt><dd>{melhor}</dd></div></dl>')
 
 

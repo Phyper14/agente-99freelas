@@ -29,6 +29,8 @@ def montar_mensagem(pr):
         linhas.append(f"{pr['meta']['propostas']} propostas até agora")
     if ia and ia["resumo"]:
         linhas.append(e(ia["resumo"]))
+    if pr.get("escopo_curto"):
+        linhas.append("★ Escopo curto: bom para a primeira avaliação")
     if ia and ia["riscos"]:
         linhas.append("⚠ " + e("; ".join(ia["riscos"])))
     linhas.append(e(pr["url"]))

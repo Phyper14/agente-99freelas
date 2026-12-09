@@ -67,6 +67,19 @@ def penalidade_concorrencia(propostas):
     return next((pen for limite, pen in FAIXAS_CONCORRENCIA if propostas >= limite), 0)
 
 
+def escopo_curto(avaliacao, regra):
+    """Valor e prazo pequenos e nota aceitável: bom para fechar rápido e ganhar a primeira avaliação.
+    Precisa dos dois números da IA; sem eles (ou sem IA) não há como afirmar. valor_max 0 desliga:
+    nenhum valor positivo cabe nele."""
+    if not avaliacao:
+        return False
+    valor, prazo = avaliacao.get("valor"), avaliacao.get("prazo_dias")
+    if not valor or not prazo:
+        return False
+    return (valor <= regra["valor_max"] and prazo <= regra["prazo_max_dias"]
+            and avaliacao["nota_final"] >= regra["nota_minima"])
+
+
 def aplicar_concorrencia(avaliacao, propostas, valor_alto=0):
     """Preenche penalidade e nota_final (nunca abaixo de 0) na avaliação da IA.
 

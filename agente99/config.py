@@ -10,6 +10,8 @@ PADROES = {
     "pausa_segundos": 3,
     "nota_minima": 3,
     "max_propostas": 15,
+    # destaque de escopos curtos: boa chance de fechar rápido e ganhar a primeira avaliação (valor_max 0 desliga)
+    "escopo_curto": {"valor_max": 1500, "prazo_max_dias": 10, "nota_minima": 5},
     "max_requisicoes": 40,  # teto de páginas baixadas por rodada: o site bloqueia (429) quem exagera
     "concorrencia": {"valor_alto": 1000},  # projeto a partir deste valor (R$) perde um nível de penalidade; 0 desliga
     "ia": {"ativa": True, "provedor": "anthropic", "modelo": "claude-sonnet-5-5", "modelo_codex": "",
@@ -62,6 +64,10 @@ def validar(cfg):
     valor_alto = cfg["concorrencia"].get("valor_alto")
     if isinstance(valor_alto, bool) or not isinstance(valor_alto, (int, float)) or valor_alto < 0:
         raise ConfigError("concorrencia.valor_alto deve ser número >= 0")
+    for campo, regra in cfg["escopo_curto"].items():
+        if campo not in ("valor_max", "prazo_max_dias", "nota_minima") or isinstance(regra, bool) \
+                or not isinstance(regra, (int, float)) or regra < 0:
+            raise ConfigError(f"escopo_curto.{campo} inválido (valor_max, prazo_max_dias e nota_minima: número >= 0)")
     if cfg["pausa_segundos"] < 1:
         raise ConfigError("pausa_segundos deve ser >= 1 (respeite o site)")
     return cfg
