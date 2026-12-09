@@ -32,6 +32,35 @@ def _chave_de_ordem(pr):
     return (pr["avaliacao"]["nota_final"] if pr["avaliacao"] else -1, pr["pontos"])
 
 
+def resumo_das_notas(projetos):
+    """'6×1, 5×3, 0×2': só contagens, seguro para o log público. Vazio se a IA não avaliou nada."""
+    contagem = {}
+    for p in projetos:
+        if p["avaliacao"]:
+            nota = p["avaliacao"]["nota_final"]
+            contagem[nota] = contagem.get(nota, 0) + 1
+    return ", ".join(f"{n}×{c}" for n, c in sorted(contagem.items(), reverse=True))
+
+
+def situacao_do_alerta(pr, cfg, agora, enviados):
+    """Frase curta para o relatório: por que este projeto alertou ou não."""
+    a = cfg["alerta"]
+    idade, partes = pr.get("publicado_em"), []
+    if idade is not None:
+        partes.append(f"publicado há {int((agora - idade) / 3600)} h")
+    if pr["id"] in enviados:
+        partes.append("alerta enviado")
+    elif idade is not None and agora - idade > a["idade_max_horas"] * 3600:
+        partes.append(f"sem alerta: mais de {a['idade_max_horas']} h")
+    elif pr["avaliacao"] and pr["avaliacao"]["nota_final"] < a["nota_ia_minima"]:
+        partes.append(f"sem alerta: nota {pr['avaliacao']['nota_final']} < {a['nota_ia_minima']}")
+    elif not pr["avaliacao"] and pr["pontos"] < a["pontos_minimos"]:
+        partes.append(f"sem alerta: {pr['pontos']} pts < {a['pontos_minimos']}")
+    else:
+        partes.append("sem alerta: não enviado (alertas desligados, Telegram ou limite por rodada)")
+    return " · ".join(partes)
+
+
 def merece_alerta(pr, cfg, agora):
     a = cfg["alerta"]
     idade = pr.get("publicado_em")
@@ -70,9 +99,13 @@ def rodar(cfg, args, base, parar):
         # A nota da IA reordena: ela enxerga escopo e risco, que palavra-chave não vê.
         bons.sort(key=_chave_de_ordem, reverse=True)
 
+        enviados = _alertar(bons, cfg, args)
+        agora = time.time()
+        for p in bons:
+            p["situacao"] = situacao_do_alerta(p, cfg, agora, enviados)
         if bons:
             relatorio.gerar(bons, base / "relatorio.html")
-        enviados = _alertar(bons, cfg, args)
+            _enviar_relatorio(db, cfg, args, base / "relatorio.html")
         if not args.arquivo:
             for p in novos:
                 banco.marcar(db, p, notificado=p["id"] in enviados)
@@ -80,6 +113,9 @@ def rodar(cfg, args, base, parar):
         db.close()
     destino = f" -> {base / 'relatorio.html'}" if bons else " (relatório anterior mantido)"
     log.info("%d bons candidatos, %d alertas%s", len(bons), len(enviados), destino)
+    notas = resumo_das_notas(bons)
+    if notas:
+        log.info("notas finais da IA: %s", notas)
     if os.environ.get("GITHUB_ACTIONS") == "true":
         return  # logs de repositório público: nada sobre o que interessa a você
     for p in bons[:5]:
@@ -96,6 +132,16 @@ def _avisar_cookie(db, cfg, args, eventos):
         return
     if telegram.configurado() and banco.pode_avisar(db, "cookie_expirado", 24 * 3600):
         telegram.avisar(AVISO_COOKIE)
+
+
+def _enviar_relatorio(db, cfg, args, caminho):
+    """O relatório vai só ao seu Telegram (o repositório é público): uma vez por dia, ou sob demanda."""
+    if args.arquivo or args.sem_alerta or not cfg["alerta"]["ativo"] or not telegram.configurado():
+        return
+    pedido = args.enviar_relatorio is True
+    if pedido or (cfg["alerta"]["relatorio_diario"] and banco.pode_avisar(db, "relatorio_diario", 24 * 3600)):
+        if telegram.enviar_arquivo(caminho, "Relatório do agente 99freelas"):
+            log.info("relatório enviado ao Telegram")
 
 
 def _ids_a_ignorar(cfg, args, parar):

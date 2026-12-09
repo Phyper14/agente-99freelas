@@ -37,6 +37,7 @@ def main(argv=None, base=BASE):
     ap.add_argument("--sem-alerta", action="store_true")
     ap.add_argument("--arquivo")
     ap.add_argument("--config", help="caminho do config.json (padrão: config.json ao lado do agente)")
+    ap.add_argument("--enviar-relatorio", action="store_true", help="envia o relatório desta rodada ao Telegram")
     ap.add_argument("--testar-telegram", action="store_true", help="envia uma mensagem de exemplo e sai")
     ap.add_argument("--verificar-sessao", action="store_true", help="testa o NN_COOKIE e sai")
     ap.add_argument("--loop", type=int, metavar="MIN")

@@ -9,6 +9,10 @@ on:
         description: "Só envia uma mensagem de teste ao Telegram (não coleta nem avalia projetos)"
         type: boolean
         default: false
+      enviar_relatorio:
+        description: "Envia o relatório desta rodada ao seu Telegram (por padrão, só uma vez por dia)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -59,7 +63,7 @@ jobs:
 
       - name: Rodar agente
         if: ${{ !inputs.testar_telegram }}
-        run: python agente.py --paginas 2 --config privado/config.json
+        run: python agente.py --paginas 2 --config privado/config.json ${{ inputs.enviar_relatorio && '--enviar-relatorio' || '' }}
         env:
           NN_COOKIE: ${{ secrets.NN_COOKIE }}
           # Preferência: federação de identidade (sem chave de longa duração). Se ANTHROPIC_API_KEY
