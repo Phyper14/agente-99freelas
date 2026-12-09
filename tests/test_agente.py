@@ -758,26 +758,84 @@ class Banco(unittest.TestCase):
 
 
 class Relatorio(unittest.TestCase):
-    def test_card_mostra_nota_com_desconto_e_avisos_de_revisao(self):
-        ia_ = {"nota": 9, "nota_final": 6, "penalidade": 3, "resumo": "r", "riscos": ["Revisar: x"],
-               "prazo_dias": 5}
-        p = projeto(titulo="T", pontos=2, motivos=[], orcamento=100, proposta="p", avaliacao=ia_)
+    IA = {"nota": 9, "nota_final": 6, "penalidade": 3, "resumo": "resumo-x", "riscos": ["Revisar: x", "outro"],
+          "prazo_dias": 5}
+
+    def _gerar(self, itens, agora=1_000_000_000):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "r.html"
-            relatorio.gerar([p], f)
-            doc = f.read_text(encoding="utf-8")
-        self.assertIn("IA 6/10 (9 - 3 de concorrência)", doc)
+            relatorio.gerar(itens, f, agora)
+            return f.read_text(encoding="utf-8")
+
+    def _p(self, **extra):
+        base = dict(titulo="T", pontos=2, motivos=[], orcamento=1200, proposta="p", avaliacao=self.IA)
+        return projeto(**{**base, **extra})
+
+    def test_card_mostra_nota_final_desconto_e_avisos_de_revisao(self):
+        doc = self._gerar([self._p()])
+        self.assertIn("Nota 6 de 10", doc)
+        self.assertIn("Nota da IA 9 − 3 de concorrência", doc)
         self.assertIn("Revisar: x", doc)
+        self.assertIn("outro", doc)
+
+    def test_sem_desconto_nao_mostra_a_linha_de_concorrencia(self):
+        doc = self._gerar([self._p(avaliacao={**self.IA, "nota": 6, "penalidade": 0})])
+        self.assertNotIn("de concorrência", doc)
+
+    def test_orcamento_em_reais_com_separador_de_milhar_e_prazo(self):
+        doc = self._gerar([self._p()])
+        self.assertIn("R$ 1.200", doc)
+        self.assertIn("5 dias", doc)
+
+    def test_sem_ia_mostra_pontos_e_nao_inventa_nota(self):
+        doc = self._gerar([self._p(avaliacao=None, pontos=18)])
+        self.assertIn("<strong>18</strong><small>pts</small>", doc)
+        self.assertNotIn("de 10", doc)
+
+    def test_faixas_de_cor_acompanham_a_nota(self):
+        for nota, faixa in ((7, "forte"), (6, "media"), (5, "media"), (4, "baixa"), (0, "baixa")):
+            doc = self._gerar([self._p(avaliacao={**self.IA, "nota_final": nota})])
+            self.assertIn(f'class="nota nota-{faixa}"', doc, nota)  # o elemento, não o CSS
+
+    def test_alertado_ganha_icone_e_estilo_proprio_alem_da_cor(self):
+        ok = self._gerar([self._p(situacao="alerta enviado", alertado=True)])
+        nao = self._gerar([self._p(situacao="sem alerta: nota 5", alertado=False)])
+        self.assertIn('<li class="chip ok">', ok)
+        self.assertNotIn('<li class="chip ok">', nao)
+        self.assertIn("alerta enviado", ok)  # o significado está no texto, não só na cor
+
+    def test_resumo_do_topo_conta_projetos_alertados_e_melhor_nota(self):
+        doc = self._gerar([self._p(alertado=True), self._p(alertado=False, avaliacao={**self.IA, "nota_final": 3})])
+        self.assertIn("<dt>Projetos</dt><dd>2</dd>", doc)
+        self.assertIn("<dt>Alertados</dt><dd>1</dd>", doc)
+        self.assertIn("<dt>Melhor nota</dt><dd>6/10</dd>", doc)
+
+    def test_data_de_geracao_em_horario_de_brasilia(self):
+        # 1_000_000_000 = 2001-09-09 01:46:40 UTC -> 08/09 22:46 em UTC-3
+        self.assertIn("Gerado em 08/09 às 22:46", self._gerar([self._p()]))
+
+    def test_pagina_adequada_ao_celular_e_acessivel(self):
+        doc = self._gerar([self._p()])
+        for esperado in ('name="viewport"', 'lang="pt-BR"', "prefers-color-scheme:dark", "prefers-reduced-motion",
+                         ":focus-visible", 'aria-label="Texto da proposta"', 'role="status"', "min-height:44px"):
+            self.assertIn(esperado, doc)
+
+    def test_relatorio_vazio_explica_em_vez_de_ficar_em_branco(self):
+        self.assertIn("Nenhum projeto novo", self._gerar([]))
+
+    def test_nenhum_recurso_externo(self):
+        doc = self._gerar([self._p()])
+        for carrega_rede in ("<link", "@import", "url(", "src=", "<iframe", "<img"):
+            self.assertNotIn(carrega_rede, doc)  # só links de navegação; nada é baixado ao abrir
 
     def test_escapa_conteudo_do_projeto(self):
-        p = projeto(titulo="<img src=x onerror=1>", pontos=1, motivos=[], orcamento=100,
-                    proposta="</textarea><script>", avaliacao=None)
-        with tempfile.TemporaryDirectory() as d:
-            f = Path(d) / "r.html"
-            relatorio.gerar([p], f)
-            doc = f.read_text(encoding="utf-8")
-        self.assertNotIn("<script>", doc)
-        self.assertNotIn("<img src=x", doc)
+        p = projeto(titulo="<img src=x onerror=1>", pontos=1, motivos=["<b>m</b>"], orcamento=100,
+                    proposta="</textarea><script>alert(1)</script>", avaliacao=None,
+                    descricao="<svg onload=1>", situacao="<i>s</i>")
+        doc = self._gerar([p])
+        for cru in ("<img src=x", "</textarea><script>", "<svg onload", "<b>m</b>", "<i>s</i>"):
+            self.assertNotIn(cru, doc)
+        self.assertEqual(doc.count("<script>"), 1)  # só o script do próprio relatório
 
 
 class LinhaDeComando(unittest.TestCase):
@@ -992,6 +1050,7 @@ class RodadaComRelatorio(unittest.TestCase):
                                   side_effect=lambda c, l: enviado.update(doc=Path(c).read_text(encoding="utf-8")) or True):
             app.rodar(cfg, args, Path(d), threading.Event())
         self.assertIn("alerta enviado", enviado["doc"])
+        self.assertIn('class="chip ok"', enviado["doc"])  # o relatório recebe a marca de alertado
 
 
 class TestarTelegram(unittest.TestCase):
