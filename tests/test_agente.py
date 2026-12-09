@@ -112,6 +112,18 @@ class Concorrencia(unittest.TestCase):
         self.assertEqual(aplicar_concorrencia({"nota": 2}, 176)["nota_final"], 0)
         self.assertEqual(aplicar_concorrencia({"nota": 9}, 3)["nota_final"], 9)
 
+    def test_valor_alto_reduz_um_nivel_da_penalidade(self):
+        av = aplicar_concorrencia({"nota": 8, "valor": 1000}, 80, valor_alto=1000)  # 80 propostas: -2 -> -1
+        self.assertEqual((av["penalidade"], av["nota_final"]), (1, 7))
+        self.assertEqual(aplicar_concorrencia({"nota": 8, "valor": 999}, 80, valor_alto=1000)["penalidade"], 2)
+        self.assertEqual(aplicar_concorrencia({"nota": 8, "valor": 5000}, 30, valor_alto=1000)["penalidade"], 0)
+        self.assertEqual(aplicar_concorrencia({"nota": 8, "valor": 5000}, 3, valor_alto=1000)["penalidade"], 0)  # nunca negativa
+
+    def test_alivio_desligado_ou_sem_valor_mantem_a_penalidade(self):
+        self.assertEqual(aplicar_concorrencia({"nota": 8, "valor": 5000}, 80, valor_alto=0)["penalidade"], 2)
+        self.assertEqual(aplicar_concorrencia({"nota": 8, "valor": None}, 80, valor_alto=1000)["penalidade"], 2)
+        self.assertEqual(aplicar_concorrencia({"nota": 8}, 80)["penalidade"], 2)  # padrão: sem alívio
+
     def test_alerta_usa_a_nota_descontada_e_nao_a_bruta(self):
         cfg = Alerta.CFG
         disputado = projeto(pontos=1, avaliacao={"nota": 9, "nota_final": 6, "penalidade": 3})
@@ -339,7 +351,7 @@ class AvisoCookie(unittest.TestCase):
     def test_coleta_sinaliza_cookie_expirado(self):
         from agente99 import coleta
         cfg = {"url_listagem": "https://www.99freelas.com.br/projects?q={termo}&page={pagina}",
-               "palavras_busca": [""], "pausa_segundos": 1}
+               "palavras_busca": [""], "pausa_segundos": 1, "max_requisicoes": 40}
         eventos = []
         with mock.patch.dict(os.environ, {"NN_COOKIE": "a=b"}), \
                 mock.patch.object(coleta, "baixar", return_value=FIXTURE.read_text(encoding="utf-8")):
@@ -1132,6 +1144,111 @@ class RodadaComRelatorio(unittest.TestCase):
                 self.assertTrue(all(banco.ja_visto(db, i) is True for i in ps))
             finally:
                 db.close()
+
+
+class TetoDeRequisicoes(unittest.TestCase):
+    def cfg(self, teto, termos=("a", "b", "c")):
+        return {"url_listagem": "https://www.99freelas.com.br/projects?q={termo}&page={pagina}",
+                "palavras_busca": list(termos), "pausa_segundos": 0.01, "max_requisicoes": teto}
+
+    def coletar(self, cfg, paginas):
+        from agente99 import coleta
+        urls = []
+
+        def baixar(url, parar):
+            urls.append(url)
+            return FIXTURE.read_text(encoding="utf-8")
+        with mock.patch.object(coleta, "baixar", side_effect=baixar):
+            coleta.coletar(cfg, paginas, threading.Event())
+        return urls
+
+    def test_para_no_teto_e_avisa(self):
+        with self.assertLogs("agente99", "WARNING") as cap:
+            urls = self.coletar(self.cfg(3), 2)  # 3 termos x 2 páginas = 6 possíveis
+        self.assertEqual(len(urls), 3)
+        self.assertIn("teto de 3", "\n".join(cap.output))
+
+    def test_abaixo_do_teto_baixa_tudo(self):
+        urls = self.coletar(self.cfg(40), 2)
+        self.assertEqual(len(urls), 6)
+
+    def test_config_valida_teto_e_valor_alto(self):
+        base = {"nome": "N", "apresentacao": "A", "habilidades": {"go": 1}}
+        cfg = lambda **kw: config.validar(config._mesclar(config.PADROES, {"perfil": base, "url_listagem": "https://x.com/?q={termo}&page={pagina}", **kw}))  # noqa: E731
+        self.assertEqual(cfg()["max_requisicoes"], 40)
+        for ruim in ({"max_requisicoes": 0}, {"max_requisicoes": "40"}, {"concorrencia": {"valor_alto": -1}},
+                     {"concorrencia": {"valor_alto": True}}):
+            with self.assertRaises(config.ConfigError, msg=ruim):
+                cfg(**ruim)
+
+
+class SemNota(unittest.TestCase):
+    def test_arquivo_traz_texto_completo_link_e_perfil(self):
+        pr = projeto(titulo="Projeto X", descricao="Descrição longa " * 50, pontos=7)
+        txt = relatorio.sem_nota_md([pr], {**PERFIL, "apresentacao": "Backend em Go, com PIX."})
+        self.assertIn("## Projeto X", txt)
+        self.assertIn(pr["url"], txt)
+        self.assertIn("Descrição longa " * 50, txt)  # texto inteiro, sem truncar
+        self.assertIn("Backend em Go, com PIX.", txt)  # o perfil vai junto para a avaliação
+
+    def test_avaliar_aplica_o_alivio_de_valor_alto_da_config(self):
+        av = {"nota": 8, "valor": 5000, "prazo_dias": 5, "resumo": "", "riscos": [], "proposta": "t"}
+        for valor_alto, esperado in ((1000, 1), (0, 2)):
+            pr = projeto(pontos=5)
+            pr["meta"] = {**pr["meta"], "propostas": 80}
+            cfg = config.PADROES | {"perfil": PERFIL, "concorrencia": {"valor_alto": valor_alto}}
+            with mock.patch.object(app.ia, "avaliar", return_value=dict(av)):
+                app._avaliar(pr, cfg, True)
+            self.assertEqual(pr["avaliacao"]["penalidade"], esperado, valor_alto)
+
+    def _rodar(self, avaliacao, enviar_relatorio=False, sem_alerta=False):
+        ps = {p["id"]: p for p in extrair_projetos(FIXTURE.read_text(encoding="utf-8"))}
+        cfg = config.PADROES | {"nota_minima": -99, "perfil": {**PERFIL, "habilidades": {"carta": 3}},
+                                "ia": {**config.PADROES["ia"], "ativa": True},
+                                "alerta": {**config.PADROES["alerta"], "relatorio_diario": False}}
+        args = mock.Mock(arquivo=None, paginas=None, sem_ia=False, sem_alerta=sem_alerta,
+                         enviar_relatorio=enviar_relatorio)
+        arquivos = []
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(app, "coletar", return_value=ps), \
+                mock.patch.object(app, "_ids_a_ignorar", return_value=set()), \
+                mock.patch.object(app.ia, "avaliar", return_value=avaliacao), \
+                mock.patch.object(telegram, "configurado", return_value=True), \
+                mock.patch.object(telegram, "enviar", return_value=True), \
+                mock.patch.object(telegram, "enviar_arquivo",
+                                  side_effect=lambda c, l: arquivos.append((Path(c).name, Path(c).read_text(encoding="utf-8"))) or True):
+            app.rodar(cfg, args, Path(d), threading.Event())
+        return arquivos
+
+    def test_ia_que_falha_envia_o_arquivo_com_os_projetos(self):
+        nomes = [n for n, _ in self._rodar(None)]
+        self.assertIn("sem-nota.md", nomes)
+
+    def test_ia_que_avalia_nao_envia_arquivo(self):
+        av = {"nota": 9, "nota_final": 9, "penalidade": 0, "prazo_dias": 5, "resumo": "ok",
+              "riscos": [], "valor": 300, "proposta": "t"}
+        self.assertNotIn("sem-nota.md", [n for n, _ in self._rodar(av)])
+
+    def test_sem_alerta_nao_envia_nada(self):
+        self.assertEqual(self._rodar(None, sem_alerta=True), [])
+
+    def test_janela_de_6_horas_evita_repeticao(self):
+        db = banco.abrir(Path(tempfile.mkdtemp()) / "v.db")
+        try:
+            args = mock.Mock(arquivo=None, sem_alerta=False, enviar_relatorio=False)
+            cfg = config.PADROES | {"perfil": PERFIL}
+            enviados = []
+            falhos = [projeto(pontos=9)]
+            with mock.patch.object(telegram, "configurado", return_value=True), \
+                    mock.patch.object(telegram, "enviar_arquivo", side_effect=lambda c, l: enviados.append(1) or True), \
+                    tempfile.TemporaryDirectory() as d:
+                app._enviar_sem_nota(db, cfg, args, falhos, Path(d) / "sem-nota.md")
+                app._enviar_sem_nota(db, cfg, args, falhos, Path(d) / "sem-nota.md")
+                args.enviar_relatorio = True  # sob demanda ignora a janela
+                app._enviar_sem_nota(db, cfg, args, falhos, Path(d) / "sem-nota.md")
+            self.assertEqual(len(enviados), 2)
+        finally:
+            db.close()
 
 
 class TestarTelegram(unittest.TestCase):

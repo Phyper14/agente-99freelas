@@ -75,3 +75,10 @@ O repositório é público, então o relatório com títulos e propostas nunca v
 - A listagem e a busca (`?q=`) foram verificadas contra o site real em 2026-12-08. Se um dia vier "0 projetos lidos", salve a página e rode com `--arquivo`.
 - Leia os termos de uso do 99freelas sobre acesso automatizado. Há pausa de 3 s entre páginas (mínimo aceito pela config) e a coleta para ao receber 403/429.
 - Revise cada proposta antes de enviar. O texto do projeto é de terceiros: a IA é instruída a tratá-lo só como dado, mas a revisão é sua.
+
+## Cobertura da coleta, penalidade e projetos sem nota
+
+- `max_requisicoes` (padrão 40): teto de páginas baixadas por rodada. Cada termo de `palavras_busca` custa `paginas` requisições; o site responde 429 a quem exagera, então a coleta para no teto e as buscas restantes ficam para a rodada seguinte.
+- `concorrencia.valor_alto` (padrão 1000, 0 desliga): projeto cujo valor sugerido pela IA é a partir desse valor (R$) perde um nível da penalidade por número de propostas.
+- Projeto que a IA não conseguiu avaliar gera `sem-nota.md` no seu Telegram (no máximo a cada 6 h, ou sob demanda com "Enviar relatório"): título, link, números e o texto completo, prontos para colar numa conversa.
+

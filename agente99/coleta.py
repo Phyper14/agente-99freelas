@@ -40,10 +40,15 @@ def coletar(cfg, paginas, parar, eventos=None):
     todos = {}
     extra = urllib.parse.urlencode(cfg.get("filtros_logado") or {}) if sessao.cookie() else ""
     checou_sessao = not sessao.cookie()
+    feitas, teto = 0, cfg["max_requisicoes"]
     for termo in cfg.get("palavras_busca") or [""]:
         for p in range(1, paginas + 1):
             if parar.is_set():
                 return todos
+            if feitas >= teto:
+                log.warning("teto de %d requisições por rodada atingido; as buscas restantes ficam para a próxima", teto)
+                return todos
+            feitas += 1
             url = cfg["url_listagem"].format(termo=urllib.parse.quote(termo), pagina=p)
             if extra:
                 url += "&" + extra
