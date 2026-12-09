@@ -11,6 +11,8 @@ log = logging.getLogger("agente99.gemini")
 URL = "https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
 INTERVALO_S = 4.5  # 60 s / 15 req = 4 s, com folga
 ESPERA_429_S = 20
+ESPERA_5XX_S = 10
+ERROS_TEMPORARIOS = (500, 502, 503, 504)  # sobrecarga do serviço: costuma passar em segundos
 TENTATIVAS = 3
 _estado = {"ultima": 0.0, "esgotado": False}
 _dormir = time.sleep
@@ -54,6 +56,10 @@ def texto(prompt, modelo, timeout=60):
             if e.code == 429 and tentativa < TENTATIVAS - 1:
                 log.warning("Gemini 429 (limite por minuto?); aguardando %ss", ESPERA_429_S)
                 _dormir(ESPERA_429_S)
+                continue
+            if e.code in ERROS_TEMPORARIOS and tentativa < TENTATIVAS - 1:
+                log.warning("Gemini HTTP %s (instável); nova tentativa em %ss", e.code, ESPERA_5XX_S * (tentativa + 1))
+                _dormir(ESPERA_5XX_S * (tentativa + 1))
                 continue
             if e.code == 429:
                 _estado["esgotado"] = True
