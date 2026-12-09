@@ -80,6 +80,12 @@ def merece_alerta(pr, cfg, agora):
     return pr["pontos"] >= a["pontos_minimos"]
 
 
+def _recente(pr, cfg, agora):
+    """Ainda pode alertar: dentro da idade máxima (ou de idade desconhecida)."""
+    idade = pr.get("publicado_em")
+    return idade is None or agora - idade <= cfg["alerta"]["idade_max_horas"] * 3600
+
+
 def rodar(cfg, args, base, parar):
     log.info("coletando projetos...")
     eventos = []
@@ -98,8 +104,17 @@ def rodar(cfg, args, base, parar):
         log.info("%d novos", len(novos))
         for p in novos:
             pontuar(p, cfg["perfil"])
-        bons = sorted((p for p in novos if p["pontos"] >= cfg["nota_minima"]),
-                      key=lambda p: p["pontos"], reverse=True)[: cfg["max_propostas"]]
+        # Os recentes vêm primeiro: os antigos não podem mais alertar e, sem essa ordem, ocupavam
+        # todas as vagas da IA com os mesmos projetos de maior pontuação.
+        inicio = time.time()
+        candidatos = sorted((p for p in novos if p["pontos"] >= cfg["nota_minima"]),
+                            key=lambda p: (_recente(p, cfg, inicio), p["pontos"]), reverse=True)
+        bons = candidatos[: cfg["max_propostas"]]
+        # Recente que ficou fora do corte não é marcado como visto: volta na próxima rodada.
+        adiados = {p["id"] for p in candidatos[cfg["max_propostas"]:] if _recente(p, cfg, inicio)}
+        if adiados:
+            log.info("%d projetos recentes ficam para a próxima rodada (limite de %d candidatos)",
+                     len(adiados), cfg["max_propostas"])
 
         usar_ia = cfg["ia"]["ativa"] and not args.sem_ia
         limite_ia = cfg["ia"]["max_avaliacoes"]
@@ -119,8 +134,8 @@ def rodar(cfg, args, base, parar):
             _enviar_sem_nota(db, cfg, args, [p for p in bons if p.get("ia_falhou")], base / "sem-nota.md")
         if not args.arquivo:
             for p in novos:
-                if p.get("ia_falhou"):
-                    continue  # volta na próxima rodada, quando a IA puder avaliar
+                if p.get("ia_falhou") or p["id"] in adiados:
+                    continue  # volta na próxima rodada (IA indisponível ou fora do corte)
                 banco.marcar(db, p, notificado=p["id"] in enviados)
     finally:
         db.close()

@@ -1396,6 +1396,76 @@ class EscopoCurto(unittest.TestCase):
         self.assertNotIn("Escopo curto", telegram.montar_mensagem(outro))
 
 
+class PriorizarRecentes(unittest.TestCase):
+    AGORA = 1_000_000_000
+
+    def projetos(self):
+        h = 3600
+        def pr(pid, horas, pontos):
+            return projeto(id=pid, titulo=pid, url=f"https://x/{pid}", publicado_em=self.AGORA - horas * h,
+                           pontos=pontos)
+        # velho1/velho2 têm mais pontos que os recentes, mas já passaram de 72 h
+        return {p["id"]: p for p in (pr("velho1", 500, 9), pr("velho2", 400, 8), pr("novo1", 2, 3),
+                                     pr("novo2", 5, 2), pr("novo3", 8, 1), pr("velho3", 300, 7))}
+
+    def rodar(self, max_propostas):
+        ps = self.projetos()
+        cfg = config.PADROES | {"nota_minima": -99, "max_propostas": max_propostas,
+                                "perfil": {**PERFIL, "habilidades": {"carta": 3}},
+                                "alerta": {**config.PADROES["alerta"], "ativo": False}}
+        args = mock.Mock(arquivo=None, paginas=None, sem_ia=True, sem_alerta=True, enviar_relatorio=False)
+        capturado = {}
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(app, "coletar", return_value=ps), \
+                mock.patch.object(app, "_ids_a_ignorar", return_value=set()), \
+                mock.patch.object(app, "pontuar", lambda p, perfil: None), \
+                mock.patch.object(app.time, "time", return_value=self.AGORA), \
+                mock.patch.object(app.relatorio, "gerar",
+                                  side_effect=lambda itens, c, a=None: capturado.update(ids=[p["id"] for p in itens])):
+            app.rodar(cfg, args, Path(d), threading.Event())
+            db = banco.abrir(Path(d) / "vistos.db")
+            try:
+                vistos = {i for i in ps if banco.ja_visto(db, i)}
+            finally:
+                db.close()
+        return capturado["ids"], vistos
+
+    def test_recentes_ocupam_as_vagas_antes_dos_antigos_de_mais_pontos(self):
+        ids, _ = self.rodar(3)
+        self.assertEqual(set(ids), {"novo1", "novo2", "novo3"})  # sem vaga sobrando, nenhum antigo entra
+        ids, _ = self.rodar(4)
+        self.assertEqual(set(ids), {"novo1", "novo2", "novo3", "velho1"})  # o antigo de mais pontos completa
+
+    def test_recente_fora_do_corte_nao_e_marcado_como_visto(self):
+        ids, vistos = self.rodar(2)
+        self.assertEqual(set(ids), {"novo1", "novo2"})
+        self.assertNotIn("novo3", vistos)  # recente cortado: volta na próxima rodada
+        self.assertTrue({"velho1", "velho2", "velho3", "novo1", "novo2"} <= vistos)  # antigos não voltam
+
+    def test_fronteira_das_72_horas_e_inclusiva_e_idade_desconhecida_conta_como_recente(self):
+        cfg = config.PADROES
+        limite = cfg["alerta"]["idade_max_horas"] * 3600
+        self.assertTrue(app._recente({"publicado_em": self.AGORA - limite}, cfg, self.AGORA))
+        self.assertFalse(app._recente({"publicado_em": self.AGORA - limite - 1}, cfg, self.AGORA))
+        self.assertTrue(app._recente({"publicado_em": None}, cfg, self.AGORA))
+
+    def test_flag_max_avaliacoes_eleva_os_dois_limites(self):
+        main = LinhaDeComando.main()
+        vistos = []
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(app, "rodar", side_effect=lambda c, a, b, p: vistos.append(
+                    (c["ia"]["max_avaliacoes"], c["max_propostas"]))):
+            arq = Path(d) / "c.json"
+            arq.write_text(json.dumps({"url_listagem": "https://s/projects?q={termo}&page={pagina}",
+                                       "perfil": {**PERFIL, "habilidades": {"x": 1}}}))
+            self.assertEqual(main(["--config", str(arq), "--max-avaliacoes", "50"], base=Path(d)), 0)
+            self.assertEqual(main(["--config", str(arq), "--max-avaliacoes", "5"], base=Path(d)), 0)
+            self.assertEqual(main(["--config", str(arq)], base=Path(d)), 0)
+            self.assertEqual(main(["--config", str(arq), "--max-avaliacoes", "0"], base=Path(d)), 0)  # 0 = ausente
+        padrao = (config.PADROES["ia"]["max_avaliacoes"], config.PADROES["max_propostas"])
+        self.assertEqual(vistos, [(50, 50), (5, padrao[1]), padrao, padrao])  # nunca reduz max_propostas
+
+
 class TestarTelegram(unittest.TestCase):
     def test_sem_credenciais_falha_sem_chamar_a_rede(self):
         with mock.patch.dict(os.environ, {}, clear=True), mock.patch("urllib.request.urlopen") as u, \

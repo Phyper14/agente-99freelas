@@ -36,6 +36,8 @@ def main(argv=None, base=BASE):
     ap.add_argument("--sem-ia", action="store_true")
     ap.add_argument("--ia", choices=sorted(config.PROVEDORES_IA),
                     help="provedor de IA desta execução (sobrepõe o config.json); codex só funciona localmente")
+    ap.add_argument("--max-avaliacoes", type=int, metavar="N",
+                    help="avalia até N projetos nesta execução (sobrepõe ia.max_avaliacoes e eleva max_propostas)")
     ap.add_argument("--sem-alerta", action="store_true")
     ap.add_argument("--arquivo")
     ap.add_argument("--config", help="caminho do config.json (padrão: config.json ao lado do agente)")
@@ -57,6 +59,13 @@ def main(argv=None, base=BASE):
 
     if args.ia:
         cfg["ia"] = {**cfg["ia"], "provedor": args.ia}  # cópia: cfg["ia"] pode ser o dicionário de padrões
+    if args.max_avaliacoes:
+        if args.max_avaliacoes < 1:
+            logging.error("--max-avaliacoes deve ser >= 1")
+            return 2
+        # max_propostas define quantos candidatos chegam à IA: sem elevá-lo, o limite novo não teria efeito.
+        cfg = {**cfg, "ia": {**cfg["ia"], "max_avaliacoes": args.max_avaliacoes},
+               "max_propostas": max(cfg["max_propostas"], args.max_avaliacoes)}
     parar = threading.Event()
     if args.verificar_sessao:
         return app.verificar_sessao(cfg, parar)
