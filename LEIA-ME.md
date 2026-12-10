@@ -104,3 +104,6 @@ Entre os projetos novos, os recentes (dentro de `alerta.idade_max_horas`) vêm a
 
 `listagens_extras` é uma lista de URLs no mesmo formato de `url_listagem` (com `{termo}` e `{pagina}`), coletadas depois da principal na mesma rodada, com as mesmas `paginas` e palavras de busca. Exemplo para somar a categoria de engenharia: `"listagens_extras": ["https://www.99freelas.com.br/projects?q={termo}&categoria=engenharia-e-arquitetura&page={pagina}"]`. O teto `max_requisicoes` vale para todas juntas.
 
+
+## Projetos exclusivos de premium
+O 99freelas segura alguns projetos por cerca de 24 h só para quem tem o plano premium. Numa conta grátis não dá para propor nesse período, então o agente não avalia nem alerta esses projetos: eles ficam de fora (sem IA e sem serem marcados como vistos) e entram na rodada em que abrirem para todos. O log mostra, só com a pontuação e o id, quais estão esperando e em quanto tempo abrem. Com o plano premium, ponha `"conta_premium": true` em `alerta` e eles passam a ser avaliados e alertados na hora.

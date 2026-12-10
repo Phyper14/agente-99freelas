@@ -86,6 +86,21 @@ def _recente(pr, cfg, agora):
     return idade is None or agora - idade <= cfg["alerta"]["idade_max_horas"] * 3600
 
 
+def _sem_exclusivos(novos, cfg):
+    """Sem plano premium não dá para propor num projeto exclusivo: ele espera, sem IA e sem ser marcado."""
+    if cfg["alerta"]["conta_premium"]:
+        return novos
+    presos = [p for p in novos if p.get("exclusivo_s")]
+    for p in presos:
+        if p["pontos"] >= cfg["nota_minima"]:
+            # sem título: no CI público o log é aberto a qualquer um (ver LogsPublicos)
+            log.info("[%3d pts] exclusivo premium %s, abre em %dh%02dm",
+                     p["pontos"], p["id"], p["exclusivo_s"] // 3600, p["exclusivo_s"] % 3600 // 60)
+    if presos:
+        log.info("%d projetos exclusivos de premium ficam de fora até abrir", len(presos))
+    return [p for p in novos if not p.get("exclusivo_s")]
+
+
 def rodar(cfg, args, base, parar):
     log.info("coletando projetos...")
     eventos = []
@@ -104,6 +119,7 @@ def rodar(cfg, args, base, parar):
         log.info("%d novos", len(novos))
         for p in novos:
             pontuar(p, cfg["perfil"])
+        novos = _sem_exclusivos(novos, cfg)
         # Os recentes vêm primeiro: os antigos não podem mais alertar e, sem essa ordem, ocupavam
         # todas as vagas da IA com os mesmos projetos de maior pontuação.
         inicio = time.time()

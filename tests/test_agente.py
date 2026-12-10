@@ -933,7 +933,7 @@ class ResumoDasNotas(unittest.TestCase):
     def test_log_da_rodada_traz_as_notas_sem_titulos(self):
         ps = {p["id"]: p for p in extrair_projetos(FIXTURE.read_text(encoding="utf-8"))}
         cfg = config.PADROES | {"nota_minima": -99, "perfil": {**PERFIL, "habilidades": {"carta": 3}},
-                                "alerta": {**config.PADROES["alerta"], "ativo": False}}
+                                "alerta": {**config.PADROES["alerta"], "conta_premium": True, "ativo": False}}
         args = mock.Mock(arquivo=None, paginas=None, sem_ia=False, sem_alerta=True)
 
         def avaliar(p, c, u):
@@ -1087,7 +1087,7 @@ class RodadaComRelatorio(unittest.TestCase):
     def test_projeto_alertado_aparece_como_alerta_enviado(self):
         ps = {p["id"]: p for p in extrair_projetos(FIXTURE.read_text(encoding="utf-8"))}
         cfg = config.PADROES | {"nota_minima": -99, "perfil": {**PERFIL, "habilidades": {"carta": 3}},
-                                "alerta": {**config.PADROES["alerta"], "pontos_minimos": -99,
+                                "alerta": {**config.PADROES["alerta"], "conta_premium": True, "pontos_minimos": -99,
                                            "idade_max_horas": 10**9, "relatorio_diario": False}}
         args = mock.Mock(arquivo=None, paginas=None, sem_ia=True, sem_alerta=False, enviar_relatorio=True)
         enviado = {}
@@ -1106,7 +1106,7 @@ class RodadaComRelatorio(unittest.TestCase):
         ps = {p["id"]: p for p in extrair_projetos(FIXTURE.read_text(encoding="utf-8"))}
         cfg = config.PADROES | {"nota_minima": -99, "perfil": {**PERFIL, "habilidades": {"carta": 3}},
                                 "ia": {**config.PADROES["ia"], "ativa": True},
-                                "alerta": {**config.PADROES["alerta"], "pontos_minimos": -99,
+                                "alerta": {**config.PADROES["alerta"], "conta_premium": True, "pontos_minimos": -99,
                                            "idade_max_horas": 10**9}}
         args = mock.Mock(arquivo=None, paginas=None, sem_ia=False, sem_alerta=False, enviar_relatorio=True)
         enviados = []
@@ -1239,7 +1239,7 @@ class SemNota(unittest.TestCase):
         ps = {p["id"]: p for p in extrair_projetos(FIXTURE.read_text(encoding="utf-8"))}
         cfg = config.PADROES | {"nota_minima": -99, "perfil": {**PERFIL, "habilidades": {"carta": 3}},
                                 "ia": {**config.PADROES["ia"], "ativa": True},
-                                "alerta": {**config.PADROES["alerta"], "relatorio_diario": False}}
+                                "alerta": {**config.PADROES["alerta"], "conta_premium": True, "relatorio_diario": False}}
         args = mock.Mock(arquivo=None, paginas=None, sem_ia=False, sem_alerta=sem_alerta,
                          enviar_relatorio=enviar_relatorio)
         arquivos = []
@@ -1430,6 +1430,63 @@ class EscopoCurto(unittest.TestCase):
         self.assertNotIn("Escopo curto", telegram.montar_mensagem(outro))
 
 
+class ProjetoExclusivo(unittest.TestCase):
+    AGORA = 1_000_000_000
+
+    def test_parser_le_o_tempo_que_falta_para_abrir(self):
+        ps = {p["id"]: p for p in extrair_projetos(FIXTURE.read_text(encoding="utf-8"))}
+        self.assertEqual(ps["803928"]["exclusivo_s"], 23 * 3600 + 43 * 60 + 24)
+        self.assertIsNone(ps["803622"]["exclusivo_s"])  # card sem a marca é aberto a todos
+
+    def test_marca_sem_tempo_legivel_conta_como_exclusivo(self):
+        html = FIXTURE.read_text(encoding="utf-8").replace(
+            "Ficará disponível para todos os profissionais em 23h43m24s.", "Projeto reservado.")
+        ps = {p["id"]: p for p in extrair_projetos(html)}
+        self.assertTrue(ps["803928"]["exclusivo_s"])  # na dúvida, não alerta algo em que não se pode propor
+
+    def test_tempo_so_em_minutos(self):
+        html = FIXTURE.read_text(encoding="utf-8").replace("em 23h43m24s.", "em 15m.")
+        ps = {p["id"]: p for p in extrair_projetos(html)}
+        self.assertEqual(ps["803928"]["exclusivo_s"], 900)
+
+    def test_padrao_e_conta_gratis(self):
+        self.assertIs(config.PADROES["alerta"]["conta_premium"], False)
+
+    def rodar(self, premium):
+        def pr(pid, exclusivo):
+            return projeto(id=pid, titulo=pid, url=f"https://x/{pid}", publicado_em=self.AGORA - 3600,
+                           pontos=5, exclusivo_s=exclusivo)
+        ps = {p["id"]: p for p in (pr("aberto", None), pr("fechado", 3600))}
+        cfg = config.PADROES | {"nota_minima": -99, "perfil": {**PERFIL, "habilidades": {"carta": 3}},
+                                "alerta": {**config.PADROES["alerta"], "ativo": False, "conta_premium": premium}}
+        args = mock.Mock(arquivo=None, paginas=None, sem_ia=True, sem_alerta=True, enviar_relatorio=False)
+        capturado = {}
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(app, "coletar", return_value=ps), \
+                mock.patch.object(app, "_ids_a_ignorar", return_value=set()), \
+                mock.patch.object(app, "pontuar", lambda p, perfil: None), \
+                mock.patch.object(app.time, "time", return_value=self.AGORA), \
+                mock.patch.object(app.relatorio, "gerar",
+                                  side_effect=lambda itens, c, a=None: capturado.update(ids=[p["id"] for p in itens])):
+            app.rodar(cfg, args, Path(d), threading.Event())
+            db = banco.abrir(Path(d) / "vistos.db")
+            try:
+                vistos = {i for i in ps if banco.ja_visto(db, i)}
+            finally:
+                db.close()
+        return set(capturado["ids"]), vistos
+
+    def test_sem_premium_o_exclusivo_nao_e_avaliado_nem_marcado_como_visto(self):
+        ids, vistos = self.rodar(premium=False)
+        self.assertEqual(ids, {"aberto"})
+        self.assertEqual(vistos, {"aberto"})  # sem marca, ele volta quando abrir para todos
+
+    def test_com_premium_o_exclusivo_entra_normalmente(self):
+        ids, vistos = self.rodar(premium=True)
+        self.assertEqual(ids, {"aberto", "fechado"})
+        self.assertEqual(vistos, {"aberto", "fechado"})
+
+
 class PriorizarRecentes(unittest.TestCase):
     AGORA = 1_000_000_000
 
@@ -1534,7 +1591,7 @@ class LogsPublicos(unittest.TestCase):
     def _logs(self, ci):
         ps = {p["id"]: p for p in extrair_projetos(FIXTURE.read_text(encoding="utf-8"))}
         cfg = config.PADROES | {"nota_minima": -99, "perfil": {**PERFIL, "habilidades": {"carta": 3}},
-                                "alerta": {**config.PADROES["alerta"], "ativo": False}}
+                                "alerta": {**config.PADROES["alerta"], "conta_premium": True, "ativo": False}}
         args = mock.Mock(arquivo=None, paginas=None, sem_ia=True, sem_alerta=True)
         env = {"GITHUB_ACTIONS": "true"} if ci else {}
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, env, clear=True), \
@@ -1557,7 +1614,7 @@ class FluxoCompleto(unittest.TestCase):
         alvo = "803928"
         with tempfile.TemporaryDirectory() as d:
             cfg = config.PADROES | {"nota_minima": -99, "perfil": {**PERFIL, "habilidades": {"carta": 3}},
-                                    "alerta": {**config.PADROES["alerta"], "ativo": False}}
+                                    "alerta": {**config.PADROES["alerta"], "conta_premium": True, "ativo": False}}
             args = mock.Mock(arquivo=None, paginas=None, sem_ia=True, sem_alerta=True)
             with mock.patch.object(app, "coletar", return_value=ps), \
                     mock.patch.object(app, "_ids_a_ignorar", return_value={alvo}):
