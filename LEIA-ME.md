@@ -100,3 +100,7 @@ O relatório e o alerta do Telegram destacam "Escopo curto: bom para a primeira 
 
 Entre os projetos novos, os recentes (dentro de `alerta.idade_max_horas`) vêm antes dos antigos, que não podem mais alertar. Um recente que ficou fora do corte de `max_propostas` não é marcado como visto: volta na rodada seguinte. Para avaliar mais projetos numa execução local: `--max-avaliacoes 50` (sobrepõe `ia.max_avaliacoes` e eleva `max_propostas` para o mesmo valor, sem editar o config compartilhado com o Actions).
 
+## Mais de uma listagem
+
+`listagens_extras` é uma lista de URLs no mesmo formato de `url_listagem` (com `{termo}` e `{pagina}`), coletadas depois da principal na mesma rodada, com as mesmas `paginas` e palavras de busca. Exemplo para somar a categoria de engenharia: `"listagens_extras": ["https://www.99freelas.com.br/projects?q={termo}&categoria=engenharia-e-arquitetura&page={pagina}"]`. O teto `max_requisicoes` vale para todas juntas.
+

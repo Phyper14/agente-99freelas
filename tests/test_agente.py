@@ -1172,6 +1172,40 @@ class TetoDeRequisicoes(unittest.TestCase):
         urls = self.coletar(self.cfg(40), 2)
         self.assertEqual(len(urls), 6)
 
+    EXTRA = "https://www.99freelas.com.br/projects?q={termo}&categoria=engenharia&page={pagina}"
+
+    def test_coleta_tambem_as_listagens_extras_depois_da_principal(self):
+        cfg = {**self.cfg(40, termos=("",)), "listagens_extras": [self.EXTRA]}
+        urls = self.coletar(cfg, 2)
+        self.assertEqual(len(urls), 4)  # 2 páginas da principal + 2 da extra
+        self.assertTrue(all("categoria=engenharia" not in u for u in urls[:2]))
+        self.assertTrue(all("categoria=engenharia" in u for u in urls[2:]))
+        self.assertEqual(urls[3], self.EXTRA.format(termo="", pagina=2))
+
+    def test_sem_extras_coleta_so_a_principal(self):
+        self.assertEqual(len(self.coletar(self.cfg(40, termos=("",)), 2)), 2)
+
+    def test_teto_vale_para_todas_as_listagens_juntas(self):
+        cfg = {**self.cfg(3, termos=("",)), "listagens_extras": [self.EXTRA]}
+        with self.assertLogs("agente99", "WARNING"):
+            urls = self.coletar(cfg, 2)  # 4 possíveis, teto 3
+        self.assertEqual(len(urls), 3)
+
+    def test_config_valida_listagens_extras(self):
+        base = {"nome": "N", "apresentacao": "A", "habilidades": {"go": 1}}
+
+        def cfg(extras):
+            return config.validar(config._mesclar(config.PADROES, {
+                "perfil": base, "url_listagem": "https://x.com/?q={termo}&page={pagina}", "listagens_extras": extras}))
+        self.assertEqual(cfg([])["listagens_extras"], [])
+        self.assertEqual(cfg([self.EXTRA])["listagens_extras"], [self.EXTRA])
+        for ruim in ("https://x.com/?q={termo}&page={pagina}", [self.EXTRA.replace("{pagina}", "1")],
+                     [self.EXTRA.replace("{termo}", "")], [self.EXTRA.replace("https", "http")], [123]):
+            with self.assertRaises(config.ConfigError, msg=ruim):
+                cfg(ruim)
+        with self.assertRaisesRegex(config.ConfigError, "lista de URLs"):  # string solta não vira lista de caracteres
+            cfg(self.EXTRA)
+
     def test_config_valida_teto_e_valor_alto(self):
         base = {"nome": "N", "apresentacao": "A", "habilidades": {"go": 1}}
         cfg = lambda **kw: config.validar(config._mesclar(config.PADROES, {"perfil": base, "url_listagem": "https://x.com/?q={termo}&page={pagina}", **kw}))  # noqa: E731

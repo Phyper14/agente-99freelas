@@ -1,4 +1,5 @@
 """Download educado da listagem: pausa entre páginas, backoff e parada em bloqueio."""
+import itertools
 import logging
 import urllib.error
 import urllib.parse
@@ -41,7 +42,8 @@ def coletar(cfg, paginas, parar, eventos=None):
     extra = urllib.parse.urlencode(cfg.get("filtros_logado") or {}) if sessao.cookie() else ""
     checou_sessao = not sessao.cookie()
     feitas, teto = 0, cfg["max_requisicoes"]
-    for termo in cfg.get("palavras_busca") or [""]:
+    modelos = [cfg["url_listagem"], *cfg.get("listagens_extras", [])]
+    for modelo, termo in itertools.product(modelos, cfg.get("palavras_busca") or [""]):
         for p in range(1, paginas + 1):
             if parar.is_set():
                 return todos
@@ -49,7 +51,7 @@ def coletar(cfg, paginas, parar, eventos=None):
                 log.warning("teto de %d requisições por rodada atingido; as buscas restantes ficam para a próxima", teto)
                 return todos
             feitas += 1
-            url = cfg["url_listagem"].format(termo=urllib.parse.quote(termo), pagina=p)
+            url = modelo.format(termo=urllib.parse.quote(termo), pagina=p)
             if extra:
                 url += "&" + extra
             try:

@@ -12,6 +12,7 @@ PADROES = {
     "max_propostas": 15,
     # destaque de escopos curtos: boa chance de fechar rápido e ganhar a primeira avaliação (valor_max 0 desliga)
     "escopo_curto": {"valor_max": 1500, "prazo_max_dias": 10, "nota_minima": 5},
+    "listagens_extras": [],  # outras listagens (ex.: outra categoria), mesmo formato de url_listagem
     "max_requisicoes": 40,  # teto de páginas baixadas por rodada: o site bloqueia (429) quem exagera
     "concorrencia": {"valor_alto": 1000},  # projeto a partir deste valor (R$) perde um nível de penalidade; 0 desliga
     "ia": {"ativa": True, "provedor": "anthropic", "modelo": "claude-sonnet-5-5", "modelo_codex": "",
@@ -36,11 +37,14 @@ def _mesclar(base, extra):
 
 
 def validar(cfg):
-    url = cfg.get("url_listagem")
-    if not isinstance(url, str) or "{pagina}" not in url or "{termo}" not in url:
-        raise ConfigError("url_listagem deve conter {termo} e {pagina}")
-    if not url.startswith("https://"):
-        raise ConfigError("url_listagem deve usar https://")
+    extras = cfg.get("listagens_extras")
+    if not isinstance(extras, list):
+        raise ConfigError("listagens_extras deve ser uma lista de URLs")
+    for rotulo, url in [("url_listagem", cfg.get("url_listagem"))] + [("listagens_extras", u) for u in extras]:
+        if not isinstance(url, str) or "{pagina}" not in url or "{termo}" not in url:
+            raise ConfigError(f"{rotulo} deve conter {{termo}} e {{pagina}}")
+        if not url.startswith("https://"):
+            raise ConfigError(f"{rotulo} deve usar https://")
     perfil = cfg.get("perfil")
     if not isinstance(perfil, dict):
         raise ConfigError("perfil ausente")
