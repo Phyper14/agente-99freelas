@@ -18,7 +18,8 @@ PADROES = {
     "ia": {"ativa": True, "provedor": "anthropic", "modelo": "claude-sonnet-5-5", "modelo_codex": "",
            "max_avaliacoes": 15},
     "alerta": {"ativo": True, "nota_ia_minima": 7, "pontos_minimos": 8, "idade_max_horas": 72, "max_por_rodada": 5,
-               "relatorio_diario": True,
+               "relatorio_diario": True,  # liga/desliga o resumo periódico (o nome vem de quando era de 24 h)
+               "relatorio_horas": 6,  # intervalo do resumo e janela de projetos que ele cobre
                "conta_premium": False},  # False: projeto exclusivo de premium fica de fora até abrir
 }
 
@@ -46,6 +47,9 @@ def validar(cfg):
             raise ConfigError(f"{rotulo} deve conter {{termo}} e {{pagina}}")
         if not url.startswith("https://"):
             raise ConfigError(f"{rotulo} deve usar https://")
+    horas = cfg["alerta"]["relatorio_horas"]
+    if isinstance(horas, bool) or not isinstance(horas, (int, float)) or horas <= 0:
+        raise ConfigError("alerta.relatorio_horas deve ser um número maior que 0")
     perfil = cfg.get("perfil")
     if not isinstance(perfil, dict):
         raise ConfigError("perfil ausente")
