@@ -1203,7 +1203,7 @@ class TetoDeRequisicoes(unittest.TestCase):
                      [self.EXTRA.replace("{termo}", "")], [self.EXTRA.replace("https", "http")], [123]):
             with self.assertRaises(config.ConfigError, msg=ruim):
                 cfg(ruim)
-        with self.assertRaisesRegex(config.ConfigError, "lista"):  # string solta não vira lista de caracteres
+        with self.assertRaisesRegex(config.ConfigError, "lista de URLs"):  # string solta não vira lista de caracteres
             cfg(self.EXTRA)
 
     def test_config_valida_teto_e_valor_alto(self):
