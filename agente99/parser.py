@@ -12,6 +12,10 @@ META_RE = re.compile(
 )
 
 
+# <img alt="Projeto exclusivo" title="Projeto Exclusivo. Ficará disponível para todos os profissionais em 23h43m24s.">
+EXCLUSIVO_RE = re.compile(r"em\s+(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?\s*\.?\s*$")
+
+
 class No:
     __slots__ = ("tag", "attrs", "filhos", "pai")
 
@@ -96,6 +100,22 @@ def _publicado_em(no):
     return None
 
 
+def _exclusivo_s(no):
+    """Segundos até o projeto abrir para todos; None se não é exclusivo (premium)."""
+    for f in no.filhos:
+        if isinstance(f, str):
+            continue
+        if f.tag == "img" and f.attrs.get("alt", "").strip().lower() == "projeto exclusivo":
+            m = EXCLUSIVO_RE.search(f.attrs.get("title", "").strip())
+            h, mi, s = (int(g or 0) for g in m.groups()) if m else (0, 0, 0)
+            # sem tempo legível, assume-se exclusivo por tempo indeterminado (1 s a mais que nada)
+            return h * 3600 + mi * 60 + s or 1
+        achado = _exclusivo_s(f)
+        if achado is not None:
+            return achado
+    return None
+
+
 def _separar_cabecalho(corpo, titulo):
     """Devolve (meta, descricao) a partir do texto do card."""
     sem_titulo = corpo.replace(titulo, "", 1).strip()
@@ -142,5 +162,6 @@ def extrair_projetos(html_texto):
             "descricao": descricao,
             "meta": meta,
             "publicado_em": _publicado_em(bloco),
+            "exclusivo_s": _exclusivo_s(bloco),
         })
     return projetos

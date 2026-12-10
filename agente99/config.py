@@ -18,7 +18,8 @@ PADROES = {
     "ia": {"ativa": True, "provedor": "anthropic", "modelo": "claude-sonnet-5-5", "modelo_codex": "",
            "max_avaliacoes": 15},
     "alerta": {"ativo": True, "nota_ia_minima": 7, "pontos_minimos": 8, "idade_max_horas": 72, "max_por_rodada": 5,
-               "relatorio_diario": True},
+               "relatorio_diario": True,
+               "conta_premium": False},  # False: projeto exclusivo de premium fica de fora até abrir
 }
 
 
