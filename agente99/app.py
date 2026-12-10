@@ -146,7 +146,10 @@ def rodar(cfg, args, base, parar):
             p["alertado"] = p["id"] in enviados
         if bons:
             relatorio.gerar(bons, base / "relatorio.html", agora)
-            _enviar_relatorio(db, cfg, args, base / "relatorio.html")
+        if not args.arquivo:
+            banco.guardar_para_resumo(db, bons, agora)
+            _enviar_resumo(db, cfg, args, base, agora)
+        if bons:
             _enviar_sem_nota(db, cfg, args, [p for p in bons if p.get("ia_falhou")], base / "sem-nota.md")
         if not args.arquivo:
             for p in novos:
@@ -178,14 +181,23 @@ def _avisar_cookie(db, cfg, args, eventos):
         telegram.avisar(AVISO_COOKIE)
 
 
-def _enviar_relatorio(db, cfg, args, caminho):
-    """O relatório vai só ao seu Telegram (o repositório é público): uma vez por dia, ou sob demanda."""
+def _enviar_resumo(db, cfg, args, base, agora):
+    """Resumo de tudo que a IA avaliou nas últimas `relatorio_horas` h, só ao seu Telegram (o repositório é público)."""
     if args.arquivo or args.sem_alerta or not cfg["alerta"]["ativo"] or not telegram.configurado():
         return
     pedido = args.enviar_relatorio is True
-    if pedido or (cfg["alerta"]["relatorio_diario"] and banco.pode_avisar(db, "relatorio_diario", 24 * 3600)):
-        if telegram.enviar_arquivo(caminho, "Relatório do agente 99freelas"):
-            log.info("relatório enviado ao Telegram")
+    janela = cfg["alerta"]["relatorio_horas"] * 3600
+    if not (pedido or cfg["alerta"]["relatorio_diario"]):
+        return
+    itens = banco.itens_do_resumo(db, agora - janela)
+    if not itens:
+        return  # nada novo na janela: não gasta o aviso, e a próxima rodada com candidato envia
+    if not (pedido or banco.pode_avisar(db, "relatorio_diario", janela, agora)):
+        return
+    itens.sort(key=_chave_de_ordem, reverse=True)
+    relatorio.gerar(itens, base / "resumo.html", agora)
+    if telegram.enviar_arquivo(base / "resumo.html", f"Resumo das últimas {cfg['alerta']['relatorio_horas']} h: {len(itens)} projeto(s)"):
+        log.info("resumo enviado ao Telegram (%d projetos)", len(itens))
 
 
 def _enviar_sem_nota(db, cfg, args, falhos, caminho):

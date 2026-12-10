@@ -63,7 +63,7 @@ Por ser público:
 
 O repositório é público, então o relatório com títulos e propostas nunca vai para o log nem para artefatos do Actions: ele só chega ao seu Telegram.
 
-- Uma vez por dia o `relatorio.html` é enviado como arquivo (`alerta.relatorio_diario`: `false` desliga).
+- A cada 6 h um `resumo.html` é enviado ao Telegram com **tudo** que a IA avaliou nesse período (não só a última rodada), com o último estado de cada projeto e ordenado pela nota. Sem candidato na janela, nada é enviado. `alerta.relatorio_horas` muda o intervalo e `alerta.relatorio_diario: false` desliga. O `relatorio.html` local continua sendo só o da última rodada.
 - Sob demanda: Actions > agente > Run workflow > marque "Envia o relatório desta rodada", ou `python3 agente.py --enviar-relatorio`.
 - Cada projeto traz a idade e o motivo de ter ou não alertado (por exemplo "publicado há 5 h · sem alerta: nota 5 < 6").
 - O log do Actions mostra só contagens: `notas finais da IA: 6×1, 5×3, 0×2`.

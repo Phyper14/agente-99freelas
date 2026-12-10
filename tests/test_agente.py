@@ -1029,40 +1029,97 @@ class EnviarArquivo(unittest.TestCase):
         self.assertNotIn("SEGREDO", "\n".join(cap.output))
 
 
-class EnviarRelatorio(unittest.TestCase):
+class EnviarResumo(unittest.TestCase):
+    AGORA = 1_000_000_000
+
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.db = banco.abrir(Path(self._tmp.name) / "v.db")
+        self.base = Path(self._tmp.name)
+        self.db = banco.abrir(self.base / "v.db")
         self.addCleanup(self.db.close)
         self.cfg = config.PADROES
         self.args = mock.Mock(arquivo=None, sem_alerta=False, enviar_relatorio=False)
+        banco.guardar_para_resumo(self.db, [self._item("a", 9)], self.AGORA - 60)
 
-    def _rodar(self, args=None, cfg=None, configurado=True):
+    def _item(self, pid, nota):
+        return projeto(id=pid, titulo=pid, url=f"https://x/{pid}", publicado_em=self.AGORA - 60, pontos=5,
+                       orcamento=300, proposta="", motivos=[], situacao="sem alerta", alertado=False,
+                       avaliacao={"nota": nota, "nota_final": nota, "penalidade": 0, "prazo_dias": 5,
+                                  "resumo": "r", "riscos": [], "valor": 300, "proposta": "t"})
+
+    def _rodar(self, agora=None, args=None, cfg=None, configurado=True):
+        enviados = []
         with mock.patch.object(telegram, "configurado", return_value=configurado), \
-                mock.patch.object(telegram, "enviar_arquivo", return_value=True) as e:
-            app._enviar_relatorio(self.db, cfg or self.cfg, args or self.args, "r.html")
-        return e.call_count
+                mock.patch.object(telegram, "enviar_arquivo",
+                                  side_effect=lambda c, l: enviados.append(Path(c).read_text(encoding="utf-8")) or True):
+            app._enviar_resumo(self.db, cfg or self.cfg, args or self.args, self.base, agora or self.AGORA)
+        return enviados
 
-    def test_envia_uma_vez_por_dia(self):
-        self.assertEqual(self._rodar(), 1)
-        self.assertEqual(self._rodar(), 0)
+    def test_envia_a_cada_seis_horas(self):
+        self.assertEqual(len(self._rodar()), 1)
+        self.assertEqual(self._rodar(self.AGORA + 5 * 3600), [])
+        banco.guardar_para_resumo(self.db, [self._item("b", 8)], self.AGORA + 5 * 3600)
+        self.assertEqual(len(self._rodar(self.AGORA + 6 * 3600)), 1)
 
-    def test_pedido_explicito_envia_mesmo_depois_do_diario(self):
+    def test_resumo_traz_so_o_que_ficou_na_janela_e_todas_as_rodadas(self):
+        banco.guardar_para_resumo(self.db, [self._item("velho", 9)], self.AGORA - 7 * 3600)
+        banco.guardar_para_resumo(self.db, [self._item("b", 8)], self.AGORA - 30)
+        doc = self._rodar()[0]
+        self.assertIn("https://x/a", doc)
+        self.assertIn("https://x/b", doc)  # rodadas diferentes entram no mesmo resumo
+        self.assertNotIn("https://x/velho", doc)  # fora das 6 h
+
+    def test_projeto_reavaliado_aparece_uma_vez_com_a_ultima_avaliacao(self):
+        banco.guardar_para_resumo(self.db, [self._item("a", 2)], self.AGORA - 30)
+        doc = self._rodar()[0]
+        self.assertEqual(doc.count("<article"), 1)  # um card só, não um por rodada
+        itens = banco.itens_do_resumo(self.db, self.AGORA - 3600)
+        self.assertEqual([(p["id"], p["avaliacao"]["nota"]) for p in itens], [("a", 2)])
+
+    def test_ordena_pela_nota_da_ia(self):
+        banco.guardar_para_resumo(self.db, [self._item("b", 10)], self.AGORA - 30)  # guardado depois, nota maior
+        doc = self._rodar()[0]
+        self.assertLess(doc.index("https://x/b"), doc.index("https://x/a"))
+
+    def test_item_exatamente_no_inicio_da_janela_entra(self):
+        banco.guardar_para_resumo(self.db, [self._item("borda", 8)], self.AGORA - 6 * 3600)
+        self.assertIn("https://x/borda", self._rodar()[0])
+
+    def test_janela_vazia_nao_envia_nem_gasta_o_aviso(self):
+        self.assertEqual(self._rodar(self.AGORA + 10 * 3600), [])
+        banco.guardar_para_resumo(self.db, [self._item("c", 8)], self.AGORA + 10 * 3600)
+        self.assertEqual(len(self._rodar(self.AGORA + 10 * 3600)), 1)  # o vazio não consumiu a janela
+
+    def test_pedido_explicito_envia_mesmo_dentro_da_janela(self):
         self._rodar()
         self.args.enviar_relatorio = True
-        self.assertEqual(self._rodar(), 1)
+        self.assertEqual(len(self._rodar()), 1)
 
-    def test_diario_pode_ser_desligado(self):
+    def test_pode_ser_desligado(self):
         cfg = {**self.cfg, "alerta": {**self.cfg["alerta"], "relatorio_diario": False}}
-        self.assertEqual(self._rodar(cfg=cfg), 0)
+        self.assertEqual(self._rodar(cfg=cfg), [])
+
+    def test_intervalo_vem_da_config(self):
+        cfg = {**self.cfg, "alerta": {**self.cfg["alerta"], "relatorio_horas": 1}}
+        self.assertEqual(len(self._rodar(cfg=cfg)), 1)
+        banco.guardar_para_resumo(self.db, [self._item("b", 8)], self.AGORA + 3700)
+        self.assertEqual(len(self._rodar(self.AGORA + 3700, cfg=cfg)), 1)
 
     def test_nao_envia_sem_telegram_sem_alerta_ou_com_arquivo(self):
-        self.assertEqual(self._rodar(configurado=False), 0)
+        self.assertEqual(self._rodar(configurado=False), [])
         self.args.sem_alerta = True
-        self.assertEqual(self._rodar(), 0)
+        self.assertEqual(self._rodar(), [])
         self.args.sem_alerta, self.args.arquivo = False, "pagina.html"
-        self.assertEqual(self._rodar(), 0)
+        self.assertEqual(self._rodar(), [])
+
+    def test_config_rejeita_intervalo_invalido(self):
+        ok = {**config.PADROES, "perfil": PERFIL, "url_listagem": "https://s/projects?q={termo}&page={pagina}"}
+        config.validar(ok)  # o cenário base é válido: só o intervalo faz os casos abaixo falharem
+        for ruim in (0, -1, True, "6"):
+            cfg = {**ok, "alerta": {**config.PADROES["alerta"], "relatorio_horas": ruim}}
+            with self.assertRaises(config.ConfigError, msg=repr(ruim)):
+                config.validar(cfg)
 
 
 class RodadaComRelatorio(unittest.TestCase):
