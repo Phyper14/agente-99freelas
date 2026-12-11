@@ -55,7 +55,8 @@ Por ser público:
 ## Como decide
 - Palavras-chave dão a pontuação inicial (`nota_minima` filtra).
 - A IA lê os melhores (até `ia.max_avaliacoes` por rodada), dá nota 0-10, aponta riscos e escreve a proposta.
-- A IA usa uma régua estrita (9-10 é raro) e, no código, a nota perde pontos pela concorrência: -1 a partir de 25 propostas já enviadas, -2 a partir de 50 e -3 a partir de 100 (`pontuacao.FAIXAS_CONCORRENCIA`). O relatório e o Telegram mostram a conta, por exemplo "6/10 (9 - 3 de concorrência)".
+- A IA dá a nota pelo encaixe com o seu perfil (8-10 entrega o pedido com as habilidades listadas; 6-7 a maior parte; 4-5 depende de aprender algo; 0-3 fora). No código, a nota perde pontos pela concorrência: -1 a partir de 50 propostas já enviadas, -2 a partir de 100 e -3 a partir de 200 (`pontuacao.FAIXAS_CONCORRENCIA`). O relatório e o Telegram mostram a conta, por exemplo "6/10 (9 - 3 de concorrência)".
+- **Média do mercado** (precisa do cookie, veja "Leitura logada"): para cada projeto que vai à IA, o agente lê a página `/project/bid/...`, onde o 99freelas mostra o valor médio e a duração média das propostas dos outros. A IA recebe esses números e o máximo permitido (`mercado.teto` vezes a média, padrão 1,3, com piso em `perfil.minimo`). Se ela passar do teto, o código corta valor e prazo, guarda o que ela sugeriu ("IA sugeria" no relatório) e acrescenta o aviso "Revisar", porque o texto da proposta pode citar o número antigo. Sem cookie, com a página fora do ar ou com `mercado.ativo` falso, o projeto é avaliado sem a média e o relatório diz "indisponível".
 - Se a proposta tiver afirmações como "total experiência" ou "especialista", entra um aviso "Revisar" nos riscos. A IA só pode citar como experiência o que está nas suas habilidades, mas leia cada proposta antes de enviar.
 - Alerta no Telegram se a nota final da IA (já com o desconto) >= `alerta.nota_ia_minima` (ou, sem IA, pontos >= `pontos_minimos`), o projeto tem menos de `idade_max_horas` e não passou de `max_por_rodada` alertas.
 
@@ -79,7 +80,8 @@ O repositório é público, então o relatório com títulos e propostas nunca v
 ## Cobertura da coleta, penalidade e projetos sem nota
 
 - `max_requisicoes` (padrão 40): teto de páginas baixadas por rodada. Cada termo de `palavras_busca` custa `paginas` requisições; o site responde 429 a quem exagera, então a coleta para no teto e as buscas restantes ficam para a rodada seguinte.
-- `concorrencia.valor_alto` (padrão 1000, 0 desliga): projeto cujo valor sugerido pela IA é a partir desse valor (R$) perde um nível da penalidade por número de propostas.
+- `concorrencia.valor_alto` (padrão 0 = desligado): se for maior que 0, projeto cujo valor sugerido pela IA é a partir desse valor (R$) perde um nível da penalidade por número de propostas.
+- `mercado.ativo` (padrão true) e `mercado.teto` (padrão 1,3, mínimo 1): leitura da média das propostas e teto de valor e prazo, descritos em "Como decide". Custa uma requisição extra por projeto avaliado, com a pausa de `pausa_segundos`.
 - Projeto que a IA não conseguiu avaliar gera `sem-nota.md` no seu Telegram (no máximo a cada 6 h, ou sob demanda com "Enviar relatório"): título, link, números e o texto completo, prontos para colar numa conversa.
 
 ## IA local com o Codex (sem Google nem API)

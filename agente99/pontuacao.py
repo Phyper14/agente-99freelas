@@ -1,4 +1,5 @@
 """Pontuação por palavras-chave e orçamento-base (heurística, sem rede)."""
+import math
 import re
 import unicodedata
 
@@ -58,7 +59,7 @@ def sugerir_orcamento(pr, perfil):
 
 
 # (propostas a partir de, pontos descontados): a IA lê o texto, mas subestima a disputa.
-FAIXAS_CONCORRENCIA = ((100, 3), (50, 2), (25, 1))
+FAIXAS_CONCORRENCIA = ((200, 3), (100, 2), (50, 1))
 
 
 def penalidade_concorrencia(propostas):
@@ -91,4 +92,28 @@ def aplicar_concorrencia(avaliacao, propostas, valor_alto=0):
         penalidade = max(0, penalidade - 1)
     avaliacao["penalidade"] = penalidade
     avaliacao["nota_final"] = max(0, avaliacao["nota"] - avaliacao["penalidade"])
+    return avaliacao
+
+
+def limites_do_mercado(mercado, teto, minimo):
+    """Teto de valor e de prazo para competir: `teto` vezes a média das propostas, com o piso do perfil."""
+    # Dezena para baixo: o orçamento é arredondado à dezena e não pode passar do teto.
+    return {**mercado, "valor_max": max(round(minimo), math.floor(mercado["valor"] * teto / 10) * 10),
+            "dias_max": max(1, math.ceil(mercado["dias"] * teto))}
+
+
+def limitar_ao_mercado(avaliacao, mercado):
+    """Valor e prazo da IA acima do teto do mercado são cortados; o original fica em valor_ia/prazo_ia.
+    O texto da proposta já nasce com o teto no prompt, então o corte é a rede de segurança e vira aviso."""
+    if not mercado:
+        return avaliacao
+    cortes = []
+    if avaliacao.get("valor") and avaliacao["valor"] > mercado["valor_max"]:
+        avaliacao["valor_ia"], avaliacao["valor"] = avaliacao["valor"], mercado["valor_max"]
+        cortes.append("valor")
+    if avaliacao.get("prazo_dias") and avaliacao["prazo_dias"] > mercado["dias_max"]:
+        avaliacao["prazo_ia"], avaliacao["prazo_dias"] = avaliacao["prazo_dias"], mercado["dias_max"]
+        cortes.append("prazo")
+    if cortes:
+        avaliacao["riscos"].append(f"Revisar: {' e '.join(cortes)} cortado(s) na média do mercado; confira o texto da proposta")
     return avaliacao

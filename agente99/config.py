@@ -14,7 +14,9 @@ PADROES = {
     "escopo_curto": {"valor_max": 1500, "prazo_max_dias": 10, "nota_minima": 5},
     "listagens_extras": [],  # outras listagens (ex.: outra categoria), mesmo formato de url_listagem
     "max_requisicoes": 40,  # teto de páginas baixadas por rodada: o site bloqueia (429) quem exagera
-    "concorrencia": {"valor_alto": 1000},  # projeto a partir deste valor (R$) perde um nível de penalidade; 0 desliga
+    "concorrencia": {"valor_alto": 0},  # projeto a partir deste valor (R$) perde um nível de penalidade; 0 desliga
+    # lê a média de valor/prazo das propostas (só logado) e limita a sugestão da IA a `teto` vezes essa média
+    "mercado": {"ativo": True, "teto": 1.3},
     "ia": {"ativa": True, "provedor": "anthropic", "modelo": "claude-sonnet-5-5", "modelo_codex": "",
            "max_avaliacoes": 15},
     "alerta": {"ativo": True, "nota_ia_minima": 7, "pontos_minimos": 8, "idade_max_horas": 72, "max_por_rodada": 5,
@@ -73,6 +75,10 @@ def validar(cfg):
     valor_alto = cfg["concorrencia"].get("valor_alto")
     if isinstance(valor_alto, bool) or not isinstance(valor_alto, (int, float)) or valor_alto < 0:
         raise ConfigError("concorrencia.valor_alto deve ser número >= 0")
+    mercado = cfg["mercado"]
+    teto = mercado.get("teto")
+    if not isinstance(mercado.get("ativo"), bool) or isinstance(teto, bool) or not isinstance(teto, (int, float)) or teto < 1:
+        raise ConfigError("mercado deve ter ativo (true/false) e teto (número >= 1)")
     for campo, regra in cfg["escopo_curto"].items():
         if campo not in ("valor_max", "prazo_max_dias", "nota_minima") or isinstance(regra, bool) \
                 or not isinstance(regra, (int, float)) or regra < 0:

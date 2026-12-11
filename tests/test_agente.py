@@ -11,8 +11,8 @@ from unittest import mock
 
 from agente99 import app, banco, codex, config, gemini, ia, relatorio, sessao, telegram
 from agente99.parser import extrair_projetos
-from agente99.pontuacao import (achar_valores, aplicar_concorrencia, escopo_curto, penalidade_concorrencia, pontuar,
-                                 sugerir_orcamento)
+from agente99.pontuacao import (achar_valores, aplicar_concorrencia, escopo_curto, limitar_ao_mercado,
+                                 limites_do_mercado, penalidade_concorrencia, pontuar, sugerir_orcamento)
 
 FIXTURE = Path(__file__).parent / "fixtures" / "listagem_real.html"
 PERFIL = {"nome": "Ana", "apresentacao": "Dev.", "habilidades": {"python": 5, "r": 3},
@@ -103,26 +103,26 @@ class Pontuacao(unittest.TestCase):
 
 class Concorrencia(unittest.TestCase):
     def test_faixas_de_desconto(self):
-        casos = {None: 0, 0: 0, 24: 0, 25: 1, 49: 1, 50: 2, 99: 2, 100: 3, 500: 3}
+        casos = {None: 0, 0: 0, 49: 0, 50: 1, 99: 1, 100: 2, 199: 2, 200: 3, 500: 3}
         for propostas, esperado in casos.items():
             self.assertEqual(penalidade_concorrencia(propostas), esperado, propostas)
 
     def test_nota_final_desconta_e_nunca_fica_negativa(self):
-        self.assertEqual(aplicar_concorrencia({"nota": 9}, 176), {"nota": 9, "penalidade": 3, "nota_final": 6})
-        self.assertEqual(aplicar_concorrencia({"nota": 2}, 176)["nota_final"], 0)
+        self.assertEqual(aplicar_concorrencia({"nota": 9}, 250), {"nota": 9, "penalidade": 3, "nota_final": 6})
+        self.assertEqual(aplicar_concorrencia({"nota": 2}, 250)["nota_final"], 0)
         self.assertEqual(aplicar_concorrencia({"nota": 9}, 3)["nota_final"], 9)
 
     def test_valor_alto_reduz_um_nivel_da_penalidade(self):
-        av = aplicar_concorrencia({"nota": 8, "valor": 1000}, 80, valor_alto=1000)  # 80 propostas: -2 -> -1
+        av = aplicar_concorrencia({"nota": 8, "valor": 1000}, 120, valor_alto=1000)  # 120 propostas: -2 -> -1
         self.assertEqual((av["penalidade"], av["nota_final"]), (1, 7))
-        self.assertEqual(aplicar_concorrencia({"nota": 8, "valor": 999}, 80, valor_alto=1000)["penalidade"], 2)
-        self.assertEqual(aplicar_concorrencia({"nota": 8, "valor": 5000}, 30, valor_alto=1000)["penalidade"], 0)
+        self.assertEqual(aplicar_concorrencia({"nota": 8, "valor": 999}, 120, valor_alto=1000)["penalidade"], 2)
+        self.assertEqual(aplicar_concorrencia({"nota": 8, "valor": 5000}, 60, valor_alto=1000)["penalidade"], 0)
         self.assertEqual(aplicar_concorrencia({"nota": 8, "valor": 5000}, 3, valor_alto=1000)["penalidade"], 0)  # nunca negativa
 
     def test_alivio_desligado_ou_sem_valor_mantem_a_penalidade(self):
-        self.assertEqual(aplicar_concorrencia({"nota": 8, "valor": 5000}, 80, valor_alto=0)["penalidade"], 2)
-        self.assertEqual(aplicar_concorrencia({"nota": 8, "valor": None}, 80, valor_alto=1000)["penalidade"], 2)
-        self.assertEqual(aplicar_concorrencia({"nota": 8}, 80)["penalidade"], 2)  # padrão: sem alívio
+        self.assertEqual(aplicar_concorrencia({"nota": 8, "valor": 5000}, 120, valor_alto=0)["penalidade"], 2)
+        self.assertEqual(aplicar_concorrencia({"nota": 8, "valor": None}, 120, valor_alto=1000)["penalidade"], 2)
+        self.assertEqual(aplicar_concorrencia({"nota": 8}, 120)["penalidade"], 2)  # padrão: sem alívio
 
     def test_alerta_usa_a_nota_descontada_e_nao_a_bruta(self):
         cfg = Alerta.CFG
@@ -140,7 +140,7 @@ class Concorrencia(unittest.TestCase):
 
     def test_avaliar_do_app_aplica_o_desconto_pelas_propostas_do_projeto(self):
         cfg = config.PADROES | {"perfil": PERFIL}
-        p = projeto(texto="x", meta={**projeto()["meta"], "propostas": 176})
+        p = projeto(texto="x", meta={**projeto()["meta"], "propostas": 250})
         bruta = {"nota": 9, "nota_final": 9, "penalidade": 0, "resumo": "", "riscos": [],
                  "valor": None, "prazo_dias": None, "proposta": "ok"}
         with mock.patch.object(app.ia, "avaliar", return_value=bruta):
@@ -565,10 +565,12 @@ class ProvedorGemini(unittest.TestCase):
         prompt = reqs[0]
         self.assertIn("Propostas já enviadas: 176", prompt)
         self.assertIn("Habilidades: python, r", prompt)
-        self.assertIn("ESTRITA", prompt)
+        self.assertIn("pelo ENCAIXE com o perfil", prompt)
+        self.assertNotIn("menos de 1 em cada 10", prompt)  # a régua estrita comprimia tudo em 5-7
+        self.assertIn("Média das propostas indisponível", prompt)  # sem média, a IA estima pelo escopo
         self.assertIn("SOMENTE tecnologias da lista de habilidades", prompt)
         # o desconto por concorrência é feito uma vez só, no código: o modelo não pode descontar também
-        self.assertIn("NÃO considere\n  o número de propostas", prompt)
+        self.assertIn("NÃO considere o número de propostas", prompt)
 
     def test_ignora_partes_de_raciocinio(self):
         dados = {"candidates": [{"content": {"parts": [{"text": "pensando...", "thought": True},
@@ -1286,7 +1288,7 @@ class SemNota(unittest.TestCase):
         av = {"nota": 8, "valor": 5000, "prazo_dias": 5, "resumo": "", "riscos": [], "proposta": "t"}
         for valor_alto, esperado in ((1000, 1), (0, 2)):
             pr = projeto(pontos=5)
-            pr["meta"] = {**pr["meta"], "propostas": 80}
+            pr["meta"] = {**pr["meta"], "propostas": 120}
             cfg = config.PADROES | {"perfil": PERFIL, "concorrencia": {"valor_alto": valor_alto}}
             with mock.patch.object(app.ia, "avaliar", return_value=dict(av)):
                 app._avaliar(pr, cfg, True)
@@ -1688,6 +1690,118 @@ class FluxoCompleto(unittest.TestCase):
             self.assertTrue((Path(d) / "relatorio.html").exists())
             db = banco.abrir(Path(d) / "vistos.db")
             self.assertEqual(db.execute("SELECT COUNT(*) FROM vistos").fetchone()[0], 0)
+
+
+BLOCO_BID = ('<div class="generic information">\n\t\tValor médio das propostas: <b>R$\xa01.222,68</b> <br>\n'
+             '\t\tDuração média estimada: <b>9 dias</b>\n</div><script>var x = "Valor médio das propostas: R$ 1,00";</script>')
+
+
+class MercadoDasPropostas(unittest.TestCase):
+    """O 99freelas só mostra a média dos concorrentes na página de enviar proposta, e só logado."""
+
+    def test_extrai_valor_e_prazo_medios(self):
+        from agente99.parser import extrair_mercado
+        self.assertEqual(extrair_mercado(BLOCO_BID), {"valor": 1222.68, "dias": 9})
+
+    def test_pagina_de_visitante_sem_o_bloco_devolve_none(self):
+        from agente99.parser import extrair_mercado
+        self.assertIsNone(extrair_mercado("<html><body>Enviar proposta</body></html>"))
+
+    def test_limites_usam_o_teto_e_o_piso_do_perfil(self):
+        m = limites_do_mercado({"valor": 215.77, "dias": 13}, 1.3, 50)
+        self.assertEqual((m["valor_max"], m["dias_max"]), (280, 17))
+        self.assertEqual(limites_do_mercado({"valor": 20, "dias": 1}, 1.3, 50)["valor_max"], 50)  # piso do perfil
+
+    def test_ia_acima_do_teto_e_cortada_e_avisa_para_conferir_o_texto(self):
+        m = limites_do_mercado({"valor": 1222.68, "dias": 9}, 1.3, 50)
+        av = {"valor": 3600, "prazo_dias": 18, "riscos": []}
+        limitar_ao_mercado(av, m)
+        self.assertEqual((av["valor"], av["prazo_dias"], av["valor_ia"], av["prazo_ia"]), (1580, 12, 3600, 18))
+        self.assertIn("Revisar: valor e prazo cortado(s)", av["riscos"][0])
+
+    def test_ia_dentro_do_teto_ou_sem_media_nao_e_alterada(self):
+        m = limites_do_mercado({"valor": 1000, "dias": 10}, 1.3, 50)
+        av = {"valor": 1200, "prazo_dias": 12, "riscos": []}
+        self.assertEqual(limitar_ao_mercado(dict(av), m), av)
+        self.assertEqual(limitar_ao_mercado(dict(av), None), av)
+
+    def test_prompt_leva_a_media_e_o_maximo(self):
+        capturado = []
+        pr = projeto(mercado=limites_do_mercado({"valor": 1222.68, "dias": 9}, 1.3, 50))
+        with mock.patch.object(ia.gemini, "texto", side_effect=lambda p, m, t: capturado.append(p) or None):
+            ia.avaliar(pr, PERFIL, "m", provedor="gemini")
+        self.assertIn("em média R$ 1.223 em 9 dias", capturado[0])
+        self.assertIn("no máximo R$ 1.580 e 12 dias", capturado[0])
+
+    def test_avaliar_do_app_corta_o_valor_e_o_orcamento_segue_o_corte(self):
+        cfg = config.PADROES | {"perfil": PERFIL}
+        pr = projeto(texto="x", mercado=limites_do_mercado({"valor": 1222.68, "dias": 9}, 1.3, 50))
+        bruta = {"nota": 8, "nota_final": 8, "penalidade": 0, "resumo": "", "riscos": [],
+                 "valor": 3600, "prazo_dias": 18, "proposta": "ok"}
+        with mock.patch.object(app.ia, "avaliar", return_value=bruta):
+            app._avaliar(pr, cfg, True)
+        self.assertEqual((pr["orcamento"], pr["avaliacao"]["prazo_dias"]), (1580, 12))
+
+    def test_ler_mercado_guarda_a_media_com_os_limites(self):
+        cfg = config.PADROES | {"perfil": PERFIL, "pausa_segundos": 1}
+        pr = projeto()
+        with mock.patch.object(app.coleta, "ler_mercado", return_value={"valor": 215.77, "dias": 13}):
+            self.assertTrue(app._ler_mercado(pr, cfg, mock.Mock()))
+        self.assertEqual((pr["mercado"]["valor_max"], pr["mercado"]["dias_max"]), (280, 17))
+
+    def test_falha_na_pagina_segue_sem_media_e_bloqueio_para_a_leitura(self):
+        cfg = config.PADROES | {"perfil": PERFIL, "pausa_segundos": 1}
+        for erro, segue in ((urllib.error.URLError("x"), True), (app.Bloqueado("429"), False)):
+            pr = projeto()
+            with mock.patch.object(app.coleta, "ler_mercado", side_effect=erro):
+                self.assertIs(app._ler_mercado(pr, cfg, mock.Mock()), segue)
+            self.assertIsNone(pr["mercado"])
+
+    def _rodada_lendo_mercado(self, env, mercado_ativo=True, avaliacoes=2):
+        ps = {p["id"]: p for p in extrair_projetos(FIXTURE.read_text(encoding="utf-8"))}
+        cfg = config.PADROES | {"nota_minima": -99, "perfil": {**PERFIL, "habilidades": {"carta": 3}},
+                                "mercado": {"ativo": mercado_ativo, "teto": 1.3}, "pausa_segundos": 1,
+                                "ia": {**config.PADROES["ia"], "ativa": True, "max_avaliacoes": avaliacoes},
+                                "alerta": {**config.PADROES["alerta"], "ativo": False, "relatorio_diario": False,
+                                           "conta_premium": True}}  # sem isso a fixture perde os exclusivos
+        args = mock.Mock(arquivo=None, paginas=None, sem_ia=False, sem_alerta=True, enviar_relatorio=False)
+        parar = mock.Mock()
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(app, "coletar", return_value=ps), \
+                mock.patch.object(app, "_ids_a_ignorar", return_value=set()), \
+                mock.patch.object(app.ia, "avaliar", return_value=None), \
+                mock.patch.object(app.coleta, "ler_mercado", return_value={"valor": 100, "dias": 5}) as ler:
+            app.rodar(cfg, args, Path(d), parar)
+        return ler.call_count
+
+    def test_rodada_le_a_media_so_dos_projetos_que_a_ia_avalia(self):
+        self.assertEqual(self._rodada_lendo_mercado({"NN_COOKIE": "c=1"}, avaliacoes=2), 2)
+
+    def test_rodada_nao_le_a_media_sem_cookie_ou_com_a_opcao_desligada(self):
+        self.assertEqual(self._rodada_lendo_mercado({}), 0)  # visitante não vê a média
+        self.assertEqual(self._rodada_lendo_mercado({"NN_COOKIE": "c=1"}, mercado_ativo=False), 0)
+
+    def test_config_valida_o_teto_do_mercado(self):
+        base = {"nome": "N", "apresentacao": "A", "habilidades": {"go": 1}}
+        cfg = lambda **kw: config.validar(config._mesclar(config.PADROES, {"perfil": base, "url_listagem": "https://x.com/?q={termo}&page={pagina}", **kw}))  # noqa: E731
+        self.assertEqual(cfg()["mercado"], {"ativo": True, "teto": 1.3})
+        for ruim in ({"teto": 0.9}, {"teto": True}, {"teto": "1.3"}, {"ativo": "sim"}):
+            with self.assertRaises(config.ConfigError, msg=ruim):
+                cfg(mercado=ruim)
+
+    def test_relatorio_e_telegram_mostram_a_media_e_o_que_a_ia_sugeria(self):
+        ia_ = {"nota": 8, "nota_final": 8, "penalidade": 0, "resumo": "", "riscos": [], "prazo_dias": 12,
+               "valor": 1580, "valor_ia": 3600, "prazo_ia": 18, "proposta": "p"}
+        pr = projeto(pontos=1, orcamento=1580, proposta="p", avaliacao=ia_, motivos=[],
+                     mercado=limites_do_mercado({"valor": 1222.68, "dias": 9}, 1.3, 50))
+        card = relatorio._card(pr)
+        self.assertIn("R$ 1.223 · 9 dias", card)
+        self.assertIn("IA sugeria", card)
+        self.assertIn("R$ 3.600 · 18 dias", card)
+        self.assertIn("média dos concorrentes: R$ 1223 em 9 dias", telegram.montar_mensagem(pr))
+        sem = relatorio._card({**pr, "mercado": None})
+        self.assertIn("indisponível", sem)
+        self.assertNotIn("Média dos concorrentes", relatorio._card({k: v for k, v in pr.items() if k != "mercado"}))
 
 
 if __name__ == "__main__":

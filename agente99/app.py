@@ -2,12 +2,14 @@
 import logging
 import os
 import time
+import urllib.error
 from pathlib import Path
 
-from . import banco, ia, relatorio, sessao, telegram
-from .coleta import baixar, coletar, ids_com_filtro
+from . import banco, coleta, ia, relatorio, sessao, telegram
+from .coleta import Bloqueado, baixar, coletar, ids_com_filtro
 from .parser import extrair_projetos
-from .pontuacao import aplicar_concorrencia, escopo_curto, pontuar, sugerir_orcamento
+from .pontuacao import (aplicar_concorrencia, escopo_curto, limitar_ao_mercado, limites_do_mercado, pontuar,
+                        sugerir_orcamento)
 
 log = logging.getLogger("agente99")
 
@@ -24,6 +26,7 @@ def _avaliar(pr, cfg, usar_ia):
     pr["ia_falhou"] = bool(usar_ia and not av)
     if av:
         aplicar_concorrencia(av, pr["meta"]["propostas"], cfg["concorrencia"]["valor_alto"])
+        limitar_ao_mercado(av, pr.get("mercado"))
         if av["valor"] and av["valor"] >= perfil.get("minimo", 30):
             pr["orcamento"] = round(av["valor"], -1) or av["valor"]
         pr["proposta"] = av["proposta"]
@@ -101,6 +104,23 @@ def _sem_exclusivos(novos, cfg):
     return [p for p in novos if not p.get("exclusivo_s")]
 
 
+def _ler_mercado(pr, cfg, parar):
+    """Guarda em pr["mercado"] a média das propostas (None se não deu para ler). False = o site pediu para parar."""
+    pr["mercado"] = None
+    try:
+        media = coleta.ler_mercado(pr, parar)
+    except Bloqueado as e:
+        log.error("bloqueado pelo site, sem a média das propostas no resto da rodada: %s", e)
+        return False
+    except (urllib.error.URLError, TimeoutError, InterruptedError) as e:
+        log.warning("média das propostas indisponível em %s: %s", pr["id"], type(e).__name__)
+        return True
+    if media:
+        pr["mercado"] = limites_do_mercado(media, cfg["mercado"]["teto"], cfg["perfil"].get("minimo", 30))
+    parar.wait(cfg["pausa_segundos"])
+    return True
+
+
 def rodar(cfg, args, base, parar):
     log.info("coletando projetos...")
     eventos = []
@@ -134,8 +154,12 @@ def rodar(cfg, args, base, parar):
 
         usar_ia = cfg["ia"]["ativa"] and not args.sem_ia
         limite_ia = cfg["ia"]["max_avaliacoes"]
+        ler_mercado = cfg["mercado"]["ativo"] and not args.arquivo and sessao.cookie() is not None
         for i, p in enumerate(bons):
-            _avaliar(p, cfg, usar_ia and i < limite_ia)
+            com_ia = usar_ia and i < limite_ia
+            if com_ia and ler_mercado:
+                ler_mercado = _ler_mercado(p, cfg, parar)
+            _avaliar(p, cfg, com_ia)
         # A nota da IA reordena: ela enxerga escopo e risco, que palavra-chave não vê.
         bons.sort(key=_chave_de_ordem, reverse=True)
 
