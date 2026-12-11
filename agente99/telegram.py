@@ -27,6 +27,8 @@ def montar_mensagem(pr):
         linhas[-1] += f" · {ia['prazo_dias']} dias"
     if pr["meta"]["propostas"] is not None:
         linhas.append(f"{pr['meta']['propostas']} propostas até agora")
+    if pr.get("mercado"):
+        linhas.append(f"média dos concorrentes: R$ {pr['mercado']['valor']:.0f} em {pr['mercado']['dias']} dias")
     if ia and ia["resumo"]:
         linhas.append(e(ia["resumo"]))
     if pr.get("escopo_curto"):

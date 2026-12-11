@@ -132,6 +132,13 @@ def _card(pr):
         itens = "".join(f"<li>{ICONE_ALERTA}<span>{e(r)}</span></li>" for r in ia["riscos"])
         riscos = f'<ul class="riscos" aria-label="Riscos">{itens}</ul>'
     prazo = (f'<div><dt>Prazo</dt><dd>{ia["prazo_dias"]} dias</dd></div>' if ia and ia["prazo_dias"] else "")
+    mercado = ""
+    if "mercado" in pr:
+        m = pr["mercado"]
+        mercado = (f'<div><dt>Média dos concorrentes</dt><dd>{brl(m["valor"])} · {m["dias"]} dias</dd></div>' if m
+                   else '<div><dt>Média dos concorrentes</dt><dd>indisponível</dd></div>')
+        if ia and ia.get("valor_ia"):
+            mercado += f'<div><dt>IA sugeria</dt><dd>{brl(ia["valor_ia"])}{f" · {ia["prazo_ia"]} dias" if ia.get("prazo_ia") else ""}</dd></div>'
     motivos = f'<p class="desc">Palavras-chave: {e(" · ".join(pr["motivos"]))}</p>' if pr["motivos"] else ""
     return f"""
 <article class="card" aria-labelledby="p-{e(str(pr['id']))}">
@@ -139,7 +146,7 @@ def _card(pr):
     <div><h2 id="p-{e(str(pr['id']))}"><a href="{e(pr['url'])}" target="_blank" rel="noopener noreferrer">{e(pr['titulo'])}</a></h2>
       <ul class="chips">{''.join(chips)}</ul></div></div>
   {desconto}{resumo}{riscos}
-  <dl class="valores"><div><dt>Orçamento sugerido</dt><dd>{brl(pr['orcamento'])}</dd></div>{prazo}</dl>
+  <dl class="valores"><div><dt>Orçamento sugerido</dt><dd>{brl(pr['orcamento'])}</dd></div>{prazo}{mercado}</dl>
   <details><summary>Descrição do cliente</summary><p class="desc">{e(pr['descricao'][:800])}</p>{motivos}</details>
   <details><summary>Proposta pronta (editável)</summary>
     <textarea rows="10" aria-label="Texto da proposta">{e(pr['proposta'])}</textarea></details>

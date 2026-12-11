@@ -35,15 +35,19 @@ Categoria: {categoria} | Nível: {nivel} | Propostas já enviadas: {propostas}
 Descrição: {descricao}
 </projeto>
 
+MERCADO
+{mercado}
+
 Responda SOMENTE com um objeto JSON, sem texto fora dele, com estas chaves:
-- "nota": inteiro 0-10, com régua ESTRITA. 9-10 só se o pedido coincide quase exatamente com as habilidades do
-  perfil, o escopo é claro e há poucas propostas (menos de 1 em cada 10 projetos merece 9 ou 10). 7-8: bom encaixe.
-  5-6: encaixe parcial ou escopo vago. 0-4: fora do perfil, risco alto ou trabalho sem pagamento. NÃO considere
-  o número de propostas já enviadas na nota: o sistema desconta a concorrência depois, por conta própria.
+- "nota": inteiro 0-10 pelo ENCAIXE com o perfil. 8-10: dá para entregar o que o cliente pede com as habilidades
+  listadas e o escopo é claro. 6-7: entrega a maior parte, com lacunas pequenas ou escopo um pouco vago.
+  4-5: depende de aprender algo relevante ou o escopo é muito vago. 0-3: fora do perfil, risco alto ou
+  trabalho sem pagamento. NÃO considere o número de propostas já enviadas na nota: o sistema desconta a
+  concorrência depois, por conta própria.
 - "resumo": 1 frase com o que o cliente quer
 - "riscos": lista de até 3 strings curtas (escopo vago, pagamento por unidade, trabalho sem pagamento etc.)
-- "valor": número em reais, orçamento sugerido
-- "prazo_dias": inteiro, prazo realista
+- "valor": número em reais, orçamento sugerido (respeite o máximo de MERCADO, quando houver)
+- "prazo_dias": inteiro, prazo realista (respeite o máximo de MERCADO, quando houver)
 - "proposta": texto em português do Brasil, máx. 140 palavras: cite algo específico do pedido, 2-3 passos de execução, o valor e o prazo, e uma pergunta útil sobre o escopo. Não invente experiência, clientes ou portfólio ausentes do perfil. Cite como experiência SOMENTE tecnologias da lista de habilidades; ferramentas que aparecem só no pedido do cliente podem ser mencionadas como parte do escopo, nunca como algo que você domina. Evite superlativos como "total", "forte", "ampla" ou "especialista"."""
 
 
@@ -186,12 +190,23 @@ def _texto_anthropic(prompt, modelo, timeout):
         return None
 
 
+def texto_do_mercado(mercado):
+    if not mercado:
+        return "Média das propostas indisponível: estime valor e prazo pelo escopo, de forma enxuta."
+    def brl(v):
+        return "R$ " + f"{v:,.0f}".replace(",", ".")
+    return (f"Os outros freelancers propõem em média {brl(mercado['valor'])} em {mercado['dias']} dias. "
+            f"Proponha no máximo {brl(mercado['valor_max'])} e {mercado['dias_max']} dias; se o escopo pedir mais, "
+            "ofereça uma primeira entrega menor dentro desse teto e deixe o resto para uma fase seguinte.")
+
+
 def avaliar(pr, perfil, modelo, timeout=60, provedor="anthropic", modelo_codex=""):
     prompt = PROMPT.format(
         nome=perfil["nome"], apresentacao=perfil["apresentacao"],
         habilidades=", ".join(perfil["habilidades"]), valor_hora=perfil.get("valor_hora", 50),
         titulo=pr["titulo"], categoria=pr["meta"]["categoria"], nivel=pr["meta"]["nivel"],
         propostas=pr["meta"]["propostas"], descricao=pr["descricao"][:2500],
+        mercado=texto_do_mercado(pr.get("mercado")),
     )
     if provedor == "gemini":
         texto = gemini.texto(prompt, modelo, timeout)

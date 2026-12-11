@@ -6,7 +6,7 @@ import urllib.parse
 import urllib.request
 
 from . import sessao
-from .parser import extrair_projetos
+from .parser import extrair_mercado, extrair_projetos
 
 log = logging.getLogger("agente99.coleta")
 UA = "Mozilla/5.0 (compatible; agente-pessoal-99freelas/2.0)"
@@ -34,6 +34,12 @@ def baixar(url, parar, tentativas=3, timeout=30):
         if parar.wait(3 * (i + 1)):
             raise InterruptedError
     raise RuntimeError("inalcançável")
+
+
+def ler_mercado(pr, parar):
+    """Média de valor e prazo das propostas do projeto (página /project/bid/, só logado).
+    None se a página não trouxer o bloco (cookie ausente ou expirado). Bloqueado sobe: quem chama para."""
+    return extrair_mercado(baixar(pr["url"].replace("/project/", "/project/bid/", 1), parar))
 
 
 def coletar(cfg, paginas, parar, eventos=None):

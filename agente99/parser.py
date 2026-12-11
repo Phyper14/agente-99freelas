@@ -1,5 +1,6 @@
 """Extrai projetos da listagem HTML do 99freelas, sem depender de classes CSS."""
 import re
+from html import unescape
 from html.parser import HTMLParser
 
 BASE = "https://www.99freelas.com.br"
@@ -14,6 +15,21 @@ META_RE = re.compile(
 
 # <img alt="Projeto exclusivo" title="Projeto Exclusivo. Ficará disponível para todos os profissionais em 23h43m24s.">
 EXCLUSIVO_RE = re.compile(r"em\s+(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?\s*\.?\s*$")
+
+
+MERCADO_RE = re.compile(
+    r"Valor médio das propostas:\s*R\$\s*(?P<valor>\d+(?:\.\d{3})*(?:,\d{1,2})?)\s*"
+    r"Duração média estimada:\s*(?P<dias>\d+)\s*dias?")
+
+
+def extrair_mercado(html_texto):
+    """Média de valor (R$) e de prazo (dias) das propostas, da página de enviar proposta
+    (/project/bid/...), que só mostra isso logado. None se o bloco não existir."""
+    texto = " ".join(unescape(re.sub(r"<[^>]+>", " ", re.sub(r"(?s)<(script|style).*?</\1>", " ", html_texto))).split())
+    m = MERCADO_RE.search(texto)
+    if not m:
+        return None
+    return {"valor": float(m["valor"].replace(".", "").replace(",", ".")), "dias": int(m["dias"])}
 
 
 class No:
